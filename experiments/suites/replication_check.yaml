@@ -1,0 +1,24 @@
+# Tarefa 1: fechar as dúvidas da réplica do artigo SBSeg 2025.
+# 50 sementes por nível de ruído (DP absoluta sobre os pesos). Mede a acurácia do modelo
+# global nos dados do cliente-alvo (métrica do artigo) e, em toda execução, os controles:
+# inversão do estado global sem o delta do cliente (_control), imagem em branco (_blank)
+# e ganho pareado (gain_*). Esses controles foram acrescentados depois de se observar que
+# o SSIM do artigo (melhor correspondência, escala 0-255) é maior para uma imagem em
+# branco do que para a reconstrução do ataque.
+name: replication_check
+base: experiments/configs/paper_replication.yaml
+seeds: 50
+reference: dp0.00
+metrics: [target_client_accuracy, final_accuracy,
+          mean_ssim_loss, mean_ssim_loss_control, mean_ssim_blank, gain_ssim_loss,
+          mean_psnr_loss, mean_psnr_loss_control, mean_psnr_blank, gain_psnr_loss,
+          mean_mse_loss, mean_mse_blank,
+          mean_ssim_naive, mean_ssim_naive_control, gain_ssim_naive,
+          mean_confidence_loss, mean_confidence_loss_control]
+conditions:
+  - {name: dp0.00, set: {defense.dp.noise_scale: 0.0}}
+  - {name: dp0.02, set: {defense.dp.noise_scale: 0.02}}
+  - {name: dp0.05, set: {defense.dp.noise_scale: 0.05}}
+  - {name: dp0.07, set: {defense.dp.noise_scale: 0.07}}
+  - {name: dp0.10, set: {defense.dp.noise_scale: 0.10}}
+  - {name: dp0.15, set: {defense.dp.noise_scale: 0.15}}

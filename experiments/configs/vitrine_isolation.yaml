@@ -1,0 +1,53 @@
+# Vitrine 4: isolamento de contribuições exato com a rede aprendendo.
+#
+# Treino normal por 30 rodadas com todos os clientes (a rede aprende); depois o servidor
+# congela o modelo global (servidor ativo) e passa a sortear grupos de 3 sob agregação segura.
+# Com o modelo fixo, cada cliente manda o mesmo delta em toda rodada (condição 1); quando a
+# matriz de participação P atinge posto 5, pinv(P) A devolve o delta de cada cliente com erro
+# da ordem de 1e-14, sem o servidor ver nenhum delta individual. Compare com
+# controlled_isolation_random, em que o modelo fica fixo desde a rodada 0 e a rede não aprende.
+experiment:
+  name: vitrine_isolation
+  seed: 42
+  output_root: results
+
+data:
+  dataset: mnist
+  root: data/raw
+  num_clients: 5
+  samples_per_client: 50
+  partition: iid
+  batch_size: 16
+
+model:
+  name: mlp
+  input_dim: 784
+  hidden_dims: [100]
+  num_classes: 10
+
+training:
+  rounds: 42
+  local_epochs: 5
+  lr: 0.1
+  momentum: 0.0
+  device: cpu
+
+participation:
+  mode: random
+  subset_size: 3
+
+aggregation:
+  name: fedavg
+
+server:
+  observation: aggregate
+  keep_global_fixed: false
+  active_composition: false
+  freeze_after_round: 30
+
+defense:
+  name: secure_agg
+
+attack:
+  name: contribution_isolation
+  target_client: 0

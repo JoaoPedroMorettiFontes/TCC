@@ -1,0 +1,66 @@
+# Inversão de gradientes sobre a atualização do cliente-alvo (extensão do artigo SBSeg 2025).
+#
+# Cenário do artigo (5 clientes, amostras sorteadas por cliente, lr 0.1, 5 passos locais em
+# lote completo, média simples) com duas mudanças que tornam a referência vulnerável e
+# permitem medir o que cada defesa remove: camada oculta de 100 neurônios (o artigo usa 10)
+# e 16 amostras por cliente (o artigo usa 50). A suite gi_capacity varre os dois eixos,
+# incluindo exatamente o modelo e o tamanho do artigo.
+#
+# Desenho: 30 rodadas de aquecimento com todos os clientes; depois o servidor congela o
+# modelo global (servidor ativo) e observa as rodadas seguintes. Regime individual: o
+# servidor vê o delta do alvo. Regime agregado: o delta é estimado por isolamento.
+experiment:
+  name: gradient_inversion
+  seed: 1
+  output_root: results
+
+data:
+  dataset: mnist
+  root: data/raw
+  num_clients: 5
+  samples_per_client: 16
+  partition: random_overlap
+  batch_size: 16          # lote completo: o treino simulado pelo atacante é exato
+
+model:
+  name: mlp
+  input_dim: 784
+  hidden_dims: [100]
+  num_classes: 10
+  init: paper
+
+training:
+  rounds: 31
+  local_epochs: 5
+  lr: 0.1
+  momentum: 0.0
+  device: cpu
+
+participation:
+  mode: full
+
+aggregation:
+  name: fedavg
+
+server:
+  observation: individual
+  keep_global_fixed: false
+  active_composition: false
+  freeze_after_round: 30
+
+defense:
+  name: none
+
+attack:
+  name: gradient_inversion
+  target_client: 0
+  regime: auto
+  methods: [analytic, matching]
+  labels: inferred        # known (oráculo) | inferred (viés da saída) | optimize
+  init: random            # random | analytic
+  controls: true
+  matching_params:
+    iterations: 500
+    opt_lr: 0.1
+    tv: 0.001
+    objective: cosine_layer

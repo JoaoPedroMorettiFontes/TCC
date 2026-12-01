@@ -1,0 +1,136 @@
+# Inferência de pertencimento (e ataque analítico) por regime de observação e defesa.
+# Mesmas condições da gi_regimes, mas sem o casamento de atualização (a parte cara): a
+# gi_regimes rodou antes de a métrica de pertencimento existir. Pergunta: o servidor que só vê
+# agregados consegue dizer se uma amostra estava nos dados do alvo?
+name: mia_regimes
+base: experiments/configs/gradient_inversion.yaml
+seeds: 30
+reference: ind_frozen
+metrics:
+- mia_auc
+- mia_auc_control
+- gain_mia_auc
+- mia_advantage
+- analytic_ssim
+- analytic_recovered_frac
+- recovery_rel_l2_post
+- P_rank
+conditions:
+- name: ind_evolving
+  set:
+    server.freeze_after_round: null
+    training.rounds: 50
+    attack.methods:
+    - analytic
+- name: ind_frozen
+  set:
+    attack.methods:
+    - analytic
+- name: agg_random_k3
+  set:
+    server:
+      observation: aggregate
+      freeze_after_round: 30
+      active_composition: false
+    defense:
+      name: secure_agg
+    participation:
+      mode: random
+      subset_size: 3
+    training.rounds: 42
+    attack.methods:
+    - analytic
+- name: agg_pairs_active
+  set:
+    server:
+      observation: aggregate
+      freeze_after_round: 30
+      active_composition: true
+    defense:
+      name: secure_agg
+    participation:
+      mode: pairs
+    training.rounds: 40
+    attack.methods:
+    - analytic
+- name: agg_full_negative
+  set:
+    server:
+      observation: aggregate
+      freeze_after_round: 30
+      active_composition: false
+    defense:
+      name: secure_agg
+    participation:
+      mode: full
+    training.rounds: 36
+    attack.methods:
+    - analytic
+- name: agg_batch_partition
+  set:
+    server:
+      observation: aggregate
+      freeze_after_round: 30
+      active_composition: false
+    defense:
+      name: secure_agg
+    participation:
+      mode: batch_partition
+      group_size: 2
+      groups_per_round: 1
+    training.rounds: 42
+    attack.methods:
+    - analytic
+- name: agg_batch_partition_active
+  set:
+    server:
+      observation: aggregate
+      freeze_after_round: 30
+      active_composition: true
+    defense:
+      name: secure_agg
+    participation:
+      mode: batch_partition
+      group_size: 2
+      groups_per_round: 1
+    training.rounds: 40
+    attack.methods:
+    - analytic
+- name: agg_pairs_dp0.002
+  set:
+    server:
+      observation: aggregate
+      freeze_after_round: 30
+      active_composition: true
+    defense:
+      name: dp_local
+      dp:
+        noise_scale: 0.002
+        convention: absolute
+    participation:
+      mode: pairs
+    training.rounds: 40
+    attack.methods:
+    - analytic
+- name: agg_pairs_he
+  seeds: 10
+  set:
+    server:
+      observation: aggregate
+      freeze_after_round: 30
+      active_composition: true
+    defense:
+      name: he_ckks
+      he:
+        poly_modulus_degree: 8192
+        coeff_mod_bit_sizes:
+        - 60
+        - 40
+        - 40
+        - 60
+        global_scale_bits: 40
+    participation:
+      mode: pairs
+    training.rounds: 40
+    attack.methods:
+    - analytic

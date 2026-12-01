@@ -1,0 +1,51 @@
+# Isolamento sob agregação homomórfica (CKKS/TenSEAL, protótipo).
+# O servidor não decifra cifras individuais; usa apenas os agregados decifrados
+# colaborativamente a cada rodada. O ataque mede o que sobrevive à proteção.
+experiment:
+  name: controlled_isolation_he
+  seed: 42
+  output_root: results
+
+data:
+  dataset: mnist
+  root: data/raw
+  num_clients: 5
+  samples_per_client: 50
+  partition: iid
+  batch_size: 16
+
+model:
+  name: mlp
+  input_dim: 784
+  hidden_dims: [10]
+  num_classes: 10
+
+training:
+  rounds: 12
+  local_epochs: 5
+  lr: 0.1
+  momentum: 0.0
+  device: cpu
+
+participation:
+  mode: random
+  subset_size: 3
+
+aggregation:
+  name: fedavg
+
+server:
+  observation: aggregate
+  keep_global_fixed: true
+  active_composition: false
+
+defense:
+  name: he_ckks
+  he:
+    poly_modulus_degree: 8192
+    coeff_mod_bit_sizes: [60, 40, 40, 60]
+    global_scale_bits: 40
+
+attack:
+  name: contribution_isolation
+  target_client: 0

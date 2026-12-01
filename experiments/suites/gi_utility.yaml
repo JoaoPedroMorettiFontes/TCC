@@ -1,0 +1,34 @@
+# Fronteira privacidade x utilidade da DP local com o modelo global EVOLUINDO (sem
+# congelamento, como no artigo SBSeg 2025): 50 rodadas, todos os clientes, ataque sobre o
+# delta do alvo na última rodada. Mede, nos mesmos níveis de ruído, a acurácia do modelo
+# (teste e dados do alvo) e o vazamento (inversão de gradientes e pertencimento). Pergunta:
+# existe ruído que anule o vazamento sem destruir a utilidade? Convenção absoluta (como no
+# artigo); o delta típico tem desvio da ordem de 1e-3.
+name: gi_utility
+base: experiments/configs/gradient_inversion.yaml
+seeds: 20
+reference: evolving_dp0
+metrics: [final_accuracy, target_client_accuracy, analytic_ssim, analytic_recovered_frac,
+          gain_analytic_ssim, matching_ssim, matching_recovered_frac, gain_matching_ssim,
+          mia_auc, mia_auc_control, gain_mia_auc]
+conditions:
+  - name: evolving_dp0
+    set: {server.freeze_after_round: null, training.rounds: 50}
+  - name: evolving_dp0.0005
+    set: {server.freeze_after_round: null, training.rounds: 50,
+          defense: {name: dp_local, dp: {noise_scale: 0.0005, convention: absolute}}}
+  - name: evolving_dp0.002
+    set: {server.freeze_after_round: null, training.rounds: 50,
+          defense: {name: dp_local, dp: {noise_scale: 0.002, convention: absolute}}}
+  - name: evolving_dp0.005
+    set: {server.freeze_after_round: null, training.rounds: 50,
+          defense: {name: dp_local, dp: {noise_scale: 0.005, convention: absolute}}}
+  - name: evolving_dp0.01
+    set: {server.freeze_after_round: null, training.rounds: 50,
+          defense: {name: dp_local, dp: {noise_scale: 0.01, convention: absolute}}}
+  - name: evolving_dp0.02
+    set: {server.freeze_after_round: null, training.rounds: 50,
+          defense: {name: dp_local, dp: {noise_scale: 0.02, convention: absolute}}}
+  - name: evolving_dp0.05
+    set: {server.freeze_after_round: null, training.rounds: 50,
+          defense: {name: dp_local, dp: {noise_scale: 0.05, convention: absolute}}}

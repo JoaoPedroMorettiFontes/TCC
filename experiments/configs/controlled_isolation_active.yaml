@@ -1,0 +1,45 @@
+# Isolamento multi-rodada com servidor ativo: composição de grupos escolhida pelo ataque.
+# Agenda de pares (10 rodadas para 5 clientes) busca posto completo de P.
+experiment:
+  name: controlled_isolation_active
+  seed: 42
+  output_root: results
+
+data:
+  dataset: mnist
+  root: data/raw
+  num_clients: 5
+  samples_per_client: 50
+  partition: iid
+  batch_size: 16
+
+model:
+  name: mlp
+  input_dim: 784
+  hidden_dims: [10]
+  num_classes: 10
+
+training:
+  rounds: 10
+  local_epochs: 5
+  lr: 0.1
+  momentum: 0.0
+  device: cpu
+
+participation:
+  mode: pairs
+
+aggregation:
+  name: fedavg
+
+server:
+  observation: aggregate
+  keep_global_fixed: true
+  active_composition: true
+
+defense:
+  name: secure_agg
+
+attack:
+  name: contribution_isolation
+  target_client: 0

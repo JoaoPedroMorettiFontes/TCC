@@ -1,0 +1,38 @@
+experiment:
+  name: vitrine_isolation
+  seed: 42
+  output_root: results
+data:
+  dataset: mnist
+  root: data/raw
+  num_clients: 5
+  samples_per_client: 50
+  partition: iid
+  batch_size: 16
+model:
+  name: mlp
+  input_dim: 784
+  hidden_dims:
+  - 100
+  num_classes: 10
+training:
+  rounds: 42
+  local_epochs: 5
+  lr: 0.1
+  momentum: 0.0
+  device: cpu
+participation:
+  mode: random
+  subset_size: 3
+aggregation:
+  name: fedavg
+server:
+  observation: aggregate
+  keep_global_fixed: false
+  active_composition: false
+  freeze_after_round: 30
+defense:
+  name: secure_agg
+attack:
+  name: contribution_isolation
+  target_client: 0

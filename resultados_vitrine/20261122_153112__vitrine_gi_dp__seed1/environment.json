@@ -1,0 +1,16 @@
+{
+  "python": "3.14.3 (tags/v3.14.3:323c59a, Feb  3 2026, 16:04:56) [MSC v.1944 64 bit (AMD64)]",
+  "platform": "Windows-11-10.0.26300-SP0",
+  "git_commit": "6f8e198e757bb50d9cc8642279bf744beb9cf112",
+  "packages": {
+    "torch": "2.14.1+cu126",
+    "torchvision": "0.29.1+cu126",
+    "numpy": "2.4.4",
+    "scipy": "1.17.0",
+    "pandas": "2.3.3",
+    "tenseal": "0.3.18",
+    "flwr": "1.40.0",
+    "peft": "0.21.2",
+    "scikit-image": "0.26.0"
+  }
+}

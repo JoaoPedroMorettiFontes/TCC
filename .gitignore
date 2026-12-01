@@ -1,0 +1,28 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+.venv/
+venv/
+
+# Dados brutos e resultados de experimentos
+data/raw/
+data/processed/
+results/*
+!results/.gitkeep
+
+# Modelos e cifras salvos
+*.pt
+*.pth
+*.ckks
+ciphertexts/
+
+# Sistema operacional
+Thumbs.db
+desktop.ini
+.DS_Store
+
+# Editores
+.vscode/
+.idea/

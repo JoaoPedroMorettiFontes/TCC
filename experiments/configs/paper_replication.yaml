@@ -1,0 +1,56 @@
+# Replicação do cenário do artigo SBSeg 2025 (Manhaes, Ferreira, Thomaz, Campista):
+# 5 clientes x 50 amostras sorteadas independentemente (podem se sobrepor), MLP 784-10-10
+# com inicialização N(0, 0.01), treino local = 5 passos de gradiente em lote completo
+# (batch_size = 50 = amostras do cliente), lr 0.1, 50 rodadas, média simples dos pesos,
+# DP local com ruído gaussiano absoluto sobre os pesos, ataques loss-based e naive sobre
+# o cliente-alvo no regime individual. Diferenças conhecidas: PyTorch float32 (original
+# NumPy float64) e geradores aleatórios distintos (replicação estatística, não bit a bit).
+experiment:
+  name: paper_replication
+  seed: 1
+  output_root: results
+
+data:
+  dataset: mnist
+  root: data/raw
+  num_clients: 5
+  samples_per_client: 50
+  partition: random_overlap
+  batch_size: 50
+
+model:
+  name: mlp
+  input_dim: 784
+  hidden_dims: [10]
+  num_classes: 10
+  init: paper
+
+training:
+  rounds: 50
+  local_epochs: 5
+  lr: 0.1
+  momentum: 0.0
+  device: cpu
+
+participation:
+  mode: full
+
+aggregation:
+  name: fedavg
+
+server:
+  observation: individual
+  keep_global_fixed: false
+  active_composition: false
+
+defense:
+  name: dp_local
+  dp:
+    noise_scale: 0.0
+    convention: absolute
+
+attack:
+  name: model_inversion
+  target_client: 0
+  regime: individual
+  methods: [loss, naive]
