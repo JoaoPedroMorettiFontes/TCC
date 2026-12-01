@@ -1,0 +1,66 @@
+# Cenário de adaptação eficiente (LoRA, Hu et al. 2022) para a inversão de gradientes.
+#
+# Modelo-base: MLP 784-100-10 pré-treinada centralmente no Fashion-MNIST (conjunto público),
+# congelada. Ajuste fino federado no MNIST (dados privados dos clientes) treinando apenas os
+# adaptadores LoRA de posto r em todas as camadas: o delta enviado contém só A e B. Mesmo
+# desenho do cenário gradient_inversion.yaml (5 clientes, 16 amostras, lote completo,
+# aquecimento de 30 rodadas e congelamento). A suite lora_rank varre r e compara com o ajuste
+# fino completo do mesmo modelo-base.
+experiment:
+  name: lora_gradient_inversion
+  seed: 1
+  output_root: results
+
+data:
+  dataset: mnist
+  root: data/raw
+  num_clients: 5
+  samples_per_client: 16
+  partition: random_overlap
+  batch_size: 16
+
+model:
+  name: lora_mlp
+  input_dim: 784
+  hidden_dims: [100]
+  num_classes: 10
+  rank: 4
+  pretrain_dataset: fashion_mnist
+  pretrain_epochs: 3
+  pretrain_seed: 0
+
+training:
+  rounds: 31
+  local_epochs: 5
+  lr: 0.1
+  momentum: 0.0
+  device: cpu
+
+participation:
+  mode: full
+
+aggregation:
+  name: fedavg
+
+server:
+  observation: individual
+  keep_global_fixed: false
+  active_composition: false
+  freeze_after_round: 30
+
+defense:
+  name: none
+
+attack:
+  name: gradient_inversion
+  target_client: 0
+  regime: auto
+  methods: [analytic, matching]
+  labels: known           # sem viés treinável o modo inferred cai para optimize; known = limite superior
+  init: random
+  controls: true
+  matching_params:
+    iterations: 500
+    opt_lr: 0.1
+    tv: 0.001
+    objective: cosine_layer

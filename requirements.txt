@@ -1,0 +1,24 @@
+# Plataforma de ataques e defesas de privacidade em aprendizado federado (TCC)
+# Python >= 3.11. Ambiente validado: Python 3.14.3, Windows 11.
+#
+# GPU NVIDIA (GTX 1650, CUDA 12.6):
+#   pip install -r requirements.txt --extra-index-url https://download.pytorch.org/whl/cu126
+
+torch==2.14.1
+torchvision==0.29.1
+flwr==1.40.0
+peft==0.21.2
+transformers==4.57.6
+tenseal==0.3.18
+numpy==2.4.4
+scipy==1.17.0
+pandas==2.3.3
+matplotlib==3.10.8
+scikit-image==0.26.0
+PyYAML==6.0.3
+pytest==9.0.2
+streamlit==1.67.0
+
+# Opcional: backend de simulacao do Flower (raylet nao inicia no Windows; validado no WSL
+# com ray 2.55.1, ver README e docs/especificacao.md, secao 9.1)
+# ray==2.55.1

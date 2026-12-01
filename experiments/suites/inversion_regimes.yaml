@@ -1,0 +1,72 @@
+# Tarefa 2 (Etapa 4), versão 2: inversão de modelo sobre a contribuição do cliente-alvo
+# em cada regime de observação do servidor.
+#
+# Desenho: 30 rodadas de aquecimento com participação completa e modelo global evoluindo
+# (o modelo chega a ~0.8 de acurácia); depois o servidor ativo CONGELA o modelo global e
+# executa as rodadas de composição. O isolamento só usa as rodadas pós-congelamento
+# (condição 1: modelo global fixo). A referência (ind_frozen) é o servidor que vê cada
+# delta no mesmo modelo congelado. A v1 desta suite congelava o modelo na inicialização
+# (praticamente sem treino) e foi descartada: a inversão não saía do lugar (confiança de
+# 0.10, SSIM igual ao de uma imagem em branco). Ver notes/resultados_etapa4_5.md.
+#
+# Controles registrados em toda execução: inversão do estado global sem o delta do cliente
+# (_control), imagem em branco (_blank) e ganho pareado (gain_* = ataque - controle).
+name: inversion_regimes
+base: experiments/configs/paper_replication.yaml
+seeds: 30
+reference: ind_frozen
+metrics: [mean_ssim_loss, mean_ssim_loss_control, mean_ssim_blank, gain_ssim_loss,
+          mean_psnr_loss, mean_psnr_loss_control, mean_psnr_blank, gain_psnr_loss,
+          mean_ssim_naive, mean_ssim_naive_control, gain_ssim_naive,
+          mean_confidence_loss, mean_confidence_loss_control,
+          recovery_rel_l2_post, P_rank, target_client_accuracy]
+conditions:
+  - name: ind_evolving   # cenário do artigo: modelo evolui por 50 rodadas, servidor vê cada delta
+    set: {}
+  - name: ind_frozen
+    set: {server.freeze_after_round: 30, training.rounds: 42}
+  - name: agg_random_k3  # agregação segura, grupos aleatórios de 3
+    set:
+      server: {observation: aggregate, keep_global_fixed: false, freeze_after_round: 30, active_composition: false}
+      defense: {name: secure_agg}
+      participation: {mode: random, subset_size: 3}
+      training.rounds: 42
+      attack.regime: auto
+  - name: agg_pairs_active  # servidor ativo escolhe pares (alvo primeiro)
+    set:
+      server: {observation: aggregate, keep_global_fixed: false, freeze_after_round: 30, active_composition: true}
+      defense: {name: secure_agg}
+      participation: {mode: pairs}
+      training.rounds: 40
+      attack.regime: auto
+  - name: agg_full_negative  # participação completa: posto 1, controle negativo
+    set:
+      server: {observation: aggregate, keep_global_fixed: false, freeze_after_round: 30, active_composition: false}
+      defense: {name: secure_agg}
+      participation: {mode: full}
+      training.rounds: 36
+      attack.regime: auto
+  - name: agg_pairs_dp0.0005
+    set:
+      server: {observation: aggregate, keep_global_fixed: false, freeze_after_round: 30, active_composition: true}
+      defense: {name: dp_local, dp: {noise_scale: 0.0005, convention: absolute}}
+      participation: {mode: pairs}
+      training.rounds: 40
+      attack.regime: auto
+  - name: agg_pairs_dp0.002
+    set:
+      server: {observation: aggregate, keep_global_fixed: false, freeze_after_round: 30, active_composition: true}
+      defense: {name: dp_local, dp: {noise_scale: 0.002, convention: absolute}}
+      participation: {mode: pairs}
+      training.rounds: 40
+      attack.regime: auto
+  - name: agg_pairs_he   # CKKS, decifração colaborativa simulada (mais lento: 10 sementes)
+    seeds: 10
+    set:
+      server: {observation: aggregate, keep_global_fixed: false, freeze_after_round: 30, active_composition: true}
+      defense:
+        name: he_ckks
+        he: {poly_modulus_degree: 8192, coeff_mod_bit_sizes: [60, 40, 40, 60], global_scale_bits: 40}
+      participation: {mode: pairs}
+      training.rounds: 40
+      attack.regime: auto

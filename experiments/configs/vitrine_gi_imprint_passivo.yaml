@@ -1,0 +1,56 @@
+# Referência da vitrine 6: o mesmo cenário (20 clientes x 64 imagens, MLP 784-512-10, 40
+# rodadas de aquecimento e congelamento), com o servidor seguindo o protocolo: manda o modelo
+# global honesto e roda só o ataque analítico passivo sobre o delta do alvo. É o número a
+# comparar com o imprint. (O analítico calculado dentro da execução do imprint não serve de
+# referência: no modelo adulterado as linhas da primeira camada são iguais e cada razão
+# dW_j / db_j mistura todas as amostras acima de um limiar.)
+experiment:
+  name: vitrine_gi_imprint_passivo
+  seed: 1
+  output_root: results
+
+data:
+  dataset: mnist
+  root: data/raw
+  num_clients: 20
+  samples_per_client: 64
+  partition: iid
+  batch_size: 64
+
+model:
+  name: mlp
+  input_dim: 784
+  hidden_dims: [512]
+  num_classes: 10
+  init: paper
+
+training:
+  rounds: 41
+  local_epochs: 5
+  lr: 0.1
+  momentum: 0.0
+  device: cpu
+
+participation:
+  mode: full
+
+aggregation:
+  name: fedavg
+
+server:
+  observation: individual
+  keep_global_fixed: false
+  active_composition: false
+  freeze_after_round: 40
+
+defense:
+  name: none
+
+attack:
+  name: gradient_inversion
+  target_client: 0
+  regime: auto
+  methods: [analytic]
+  labels: inferred
+  init: analytic
+  controls: true

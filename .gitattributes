@@ -1,0 +1,3 @@
+# versão congelada dos resultados: guardada byte a byte (os hashes de MANIFEST.sha256 valem em qualquer sistema)
+resultados_suites/** -text
+resultados_vitrine/** -text

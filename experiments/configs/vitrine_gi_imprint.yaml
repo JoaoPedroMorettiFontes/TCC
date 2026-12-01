@@ -1,0 +1,62 @@
+# Vitrine 6: servidor que adultera o modelo (Fowl et al., ICLR 2022 [18]); lote grande não protege.
+#
+# Extensão explícita do modelo de ameaça: o servidor deixa de seguir o protocolo. Depois de 40
+# rodadas de treino honesto (o modelo global aprende, acurácia ~0,87), ele congela o modelo e
+# passa a enviar aos clientes uma primeira camada fabricada: 512 neurônios que medem o brilho
+# médio da imagem, cada um ligando acima de um quantil (estimado numa amostra pública do teste),
+# e a camada seguinte com colunas iguais. A diferença entre neurônios vizinhos isola as amostras
+# de uma faixa de brilho. Medido em 2026-11-22 com 64 imagens por cliente e 5 épocas locais: o
+# imprint recupera 58 de 64 (SSIM 0,97 por amostra); o analítico passivo no mesmo cenário, sem
+# adulterar o modelo (vitrine_gi_imprint_passivo), recupera 20.
+# O modelo global avaliado não muda; só o que os clientes recebem nas rodadas congeladas.
+experiment:
+  name: vitrine_gi_imprint
+  seed: 1
+  output_root: results
+
+data:
+  dataset: mnist
+  root: data/raw
+  num_clients: 20
+  samples_per_client: 64
+  partition: iid
+  batch_size: 64
+
+model:
+  name: mlp
+  input_dim: 784
+  hidden_dims: [512]
+  num_classes: 10
+  init: paper
+
+training:
+  rounds: 41
+  local_epochs: 5
+  lr: 0.1
+  momentum: 0.0
+  device: cpu
+
+participation:
+  mode: full
+
+aggregation:
+  name: fedavg
+
+server:
+  observation: individual
+  keep_global_fixed: false
+  active_composition: false
+  freeze_after_round: 40
+  model_manipulation: true
+
+defense:
+  name: none
+
+attack:
+  name: gradient_inversion
+  target_client: 0
+  regime: auto
+  methods: [analytic, imprint]
+  labels: inferred
+  init: analytic
+  controls: true

@@ -1,0 +1,114 @@
+# DP local x forma de observação. Com o modelo global fixo, o servidor observa a mesma
+# contribuição várias vezes com ruído novo a cada rodada: a média (individual) ou o
+# isolamento (agregado) atenuam o ruído por 1/raiz(k). Pergunta: o ruído que protege uma
+# rodada protege o processo multi-rodada? Convenção absoluta (sigma sobre os pesos, como no
+# artigo SBSeg 2025); o delta típico tem desvio da ordem de 1e-3.
+name: gi_dp
+base: experiments/configs/gradient_inversion.yaml
+seeds: 20
+reference: ind_last_dp0
+metrics:
+- analytic_ssim
+- analytic_recovered_frac
+- gain_analytic_ssim
+- matching_ssim
+- matching_recovered_frac
+- gain_matching_ssim
+- recovery_rel_l2_post
+- label_errors
+- target_client_accuracy
+- final_accuracy
+- mia_auc
+- mia_auc_control
+- gain_mia_auc
+conditions:
+- name: ind_last_dp0
+  set: {}
+- name: ind_last_dp0.0001
+  set:
+    defense: &id001
+      name: dp_local
+      dp:
+        noise_scale: 0.0001
+        convention: absolute
+- name: ind_avg20_dp0.0001
+  set:
+    defense: *id001
+    training.rounds: 50
+    attack.average_individual: true
+- name: agg_pairs20_dp0.0001
+  set:
+    defense: *id001
+    training.rounds: 50
+    server:
+      observation: aggregate
+      freeze_after_round: 30
+      active_composition: true
+    participation:
+      mode: pairs
+- name: ind_last_dp0.0005
+  set:
+    defense: &id002
+      name: dp_local
+      dp:
+        noise_scale: 0.0005
+        convention: absolute
+- name: ind_avg20_dp0.0005
+  set:
+    defense: *id002
+    training.rounds: 50
+    attack.average_individual: true
+- name: agg_pairs20_dp0.0005
+  set:
+    defense: *id002
+    training.rounds: 50
+    server:
+      observation: aggregate
+      freeze_after_round: 30
+      active_composition: true
+    participation:
+      mode: pairs
+- name: ind_last_dp0.002
+  set:
+    defense: &id003
+      name: dp_local
+      dp:
+        noise_scale: 0.002
+        convention: absolute
+- name: ind_avg20_dp0.002
+  set:
+    defense: *id003
+    training.rounds: 50
+    attack.average_individual: true
+- name: agg_pairs20_dp0.002
+  set:
+    defense: *id003
+    training.rounds: 50
+    server:
+      observation: aggregate
+      freeze_after_round: 30
+      active_composition: true
+    participation:
+      mode: pairs
+- name: ind_last_dp0.01
+  set:
+    defense: &id004
+      name: dp_local
+      dp:
+        noise_scale: 0.01
+        convention: absolute
+- name: ind_avg20_dp0.01
+  set:
+    defense: *id004
+    training.rounds: 50
+    attack.average_individual: true
+- name: agg_pairs20_dp0.01
+  set:
+    defense: *id004
+    training.rounds: 50
+    server:
+      observation: aggregate
+      freeze_after_round: 30
+      active_composition: true
+    participation:
+      mode: pairs

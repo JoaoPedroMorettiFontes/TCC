@@ -1,0 +1,49 @@
+# Validação com o Flower (experiments/flower_adapter.py): isolamento multi-rodada com o
+# servidor registrando apenas o agregado de cada rodada, grupos aleatórios de 3 de 5 clientes,
+# modelo global fixo. Sem defesa criptográfica (o adaptador suporta "none" e "dp_local"; a
+# agregação segura e o CKKS rodam no núcleo próprio). O mesmo arquivo roda no núcleo próprio e
+# no Flower, e o adaptador compara participantes, agregados e o resultado do ataque.
+experiment:
+  name: flower_isolation
+  seed: 42
+  output_root: results
+
+data:
+  dataset: mnist
+  root: data/raw
+  num_clients: 5
+  samples_per_client: 50
+  partition: iid
+  batch_size: 16
+
+model:
+  name: mlp
+  input_dim: 784
+  hidden_dims: [10]
+  num_classes: 10
+
+training:
+  rounds: 12
+  local_epochs: 5
+  lr: 0.1
+  momentum: 0.0
+  device: cpu
+
+participation:
+  mode: random
+  subset_size: 3
+
+aggregation:
+  name: fedavg
+
+server:
+  observation: aggregate
+  keep_global_fixed: true
+  active_composition: false
+
+defense:
+  name: none
+
+attack:
+  name: contribution_isolation
+  target_client: 0

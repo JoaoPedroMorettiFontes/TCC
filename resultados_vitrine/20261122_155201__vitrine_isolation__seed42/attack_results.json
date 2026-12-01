@@ -1,0 +1,55 @@
+{
+  "attack": "contribution_isolation",
+  "num_rounds": 12,
+  "num_clients_observed": 5,
+  "P_rank": 5,
+  "P_condition": 5.1057416359204195,
+  "full_rank": true,
+  "target_client": 0,
+  "per_client": {
+    "0": {
+      "rel_l2_post": 4.693248140708541e-13,
+      "cosine_post": 0.9999999999999998,
+      "rel_l2_pre": 4.693248140708541e-13,
+      "cosine_pre": 0.9999999999999998,
+      "contribution_rel_std": 0.0
+    },
+    "1": {
+      "rel_l2_post": 5.968608378490538e-13,
+      "cosine_post": 1.0,
+      "rel_l2_pre": 5.968608378490538e-13,
+      "cosine_pre": 1.0,
+      "contribution_rel_std": 0.0
+    },
+    "2": {
+      "rel_l2_post": 5.529788733630719e-13,
+      "cosine_post": 1.0000000000000002,
+      "rel_l2_pre": 5.529788733630719e-13,
+      "cosine_pre": 1.0000000000000002,
+      "contribution_rel_std": 0.0
+    },
+    "3": {
+      "rel_l2_post": 5.545254783954597e-13,
+      "cosine_post": 1.0000000000000002,
+      "rel_l2_pre": 5.545254783954597e-13,
+      "cosine_pre": 1.0000000000000002,
+      "contribution_rel_std": 0.0
+    },
+    "4": {
+      "rel_l2_post": 4.323779425116699e-13,
+      "cosine_post": 1.0000000000000002,
+      "rel_l2_pre": 4.323779425116699e-13,
+      "cosine_pre": 1.0000000000000002,
+      "contribution_rel_std": 0.0
+    }
+  },
+  "mean_contribution_rel_std": 0.0,
+  "mean_rel_l2_post": 5.212135892380218e-13,
+  "target_metrics": {
+    "rel_l2_post": 4.693248140708541e-13,
+    "cosine_post": 0.9999999999999998,
+    "rel_l2_pre": 4.693248140708541e-13,
+    "cosine_pre": 0.9999999999999998,
+    "contribution_rel_std": 0.0
+  }
+}

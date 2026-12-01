@@ -1,0 +1,56 @@
+# Vitrine 6: a inversão de modelo do artigo SBSeg 2025 revela a classe, não o cliente.
+#
+# Cenário do artigo (MLP 784-10-10, 5 clientes, 50 amostras, lote completo, 50 rodadas), sem DP.
+# O servidor inverte o modelo do cliente-alvo para cada uma das 10 classes (loss-based e
+# naive) e, como controle, inverte o modelo global que o cliente recebeu na última rodada
+# (o mesmo estado sem a atualização local dele). As imagens do alvo e do
+# controle saem praticamente iguais e o ganho de SSIM fica perto de zero: a reconstrução
+# mostra o protótipo que o modelo aprendeu para a classe, não uma amostra do cliente.
+# Resultado negativo válido, e o motivo da extensão para a inversão de gradientes.
+experiment:
+  name: vitrine_model_inversion
+  seed: 1
+  output_root: results
+
+data:
+  dataset: mnist
+  root: data/raw
+  num_clients: 5
+  samples_per_client: 50
+  partition: random_overlap
+  batch_size: 50
+
+model:
+  name: mlp
+  input_dim: 784
+  hidden_dims: [10]
+  num_classes: 10
+  init: paper
+
+training:
+  rounds: 50
+  local_epochs: 5
+  lr: 0.1
+  momentum: 0.0
+  device: cpu
+
+participation:
+  mode: full
+
+aggregation:
+  name: fedavg
+
+server:
+  observation: individual
+  keep_global_fixed: false
+  active_composition: false
+
+defense:
+  name: none
+
+attack:
+  name: model_inversion
+  target_client: 0
+  regime: individual
+  methods: [loss, naive]
+  controls: true

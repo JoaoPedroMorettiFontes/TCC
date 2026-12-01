@@ -1,0 +1,51 @@
+# Isolamento sob privacidade diferencial local (referência).
+# O ruído por rodada atenua a recuperação exata; a acumulação multi-rodada
+# tira a média do ruído implicitamente nos mínimos quadrados. Sensibilidade via --set
+# defense.dp.noise_scale=<valor>.
+experiment:
+  name: controlled_isolation_dp
+  seed: 42
+  output_root: results
+
+data:
+  dataset: mnist
+  root: data/raw
+  num_clients: 5
+  samples_per_client: 50
+  partition: iid
+  batch_size: 16
+
+model:
+  name: mlp
+  input_dim: 784
+  hidden_dims: [10]
+  num_classes: 10
+
+training:
+  rounds: 24
+  local_epochs: 5
+  lr: 0.1
+  momentum: 0.0
+  device: cpu
+
+participation:
+  mode: random
+  subset_size: 3
+
+aggregation:
+  name: fedavg
+
+server:
+  observation: aggregate
+  keep_global_fixed: true
+  active_composition: false
+
+defense:
+  name: dp_local
+  dp:
+    noise_scale: 0.01
+    clip_norm: null
+
+attack:
+  name: contribution_isolation
+  target_client: 0

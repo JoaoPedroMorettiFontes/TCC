@@ -1,0 +1,22 @@
+# Tarefa 2 (complemento): em que condições a inversão de modelo carrega informação
+# ESPECÍFICA do cliente? Mede o ganho pareado sobre o controle (inversão do modelo global
+# sem o delta do cliente). Cenário do artigo (servidor vê cada delta, modelo evolui), sem DP,
+# variando fatores que aumentam o peso do treino local no delta: épocas, taxa de aprendizado,
+# tamanho do conjunto local e heterogeneidade dos rótulos (Dirichlet).
+name: inversion_signal
+base: experiments/configs/paper_replication.yaml
+seeds: 30
+reference: base
+metrics: [mean_ssim_loss, mean_ssim_loss_control, gain_ssim_loss,
+          mean_psnr_loss, mean_psnr_loss_control, gain_psnr_loss, gain_mse_loss,
+          mean_ssim_naive, gain_ssim_naive, mean_confidence_loss,
+          mean_confidence_loss_control, target_client_accuracy, final_accuracy]
+conditions:
+  - {name: base, set: {}}
+  - {name: epochs50, set: {training.local_epochs: 50}}
+  - {name: lr1.0, set: {training.lr: 1.0}}
+  - {name: dirichlet0.1, set: {data.partition: dirichlet, data.dirichlet_alpha: 0.1}}
+  - {name: epochs50_dirichlet0.1,
+     set: {training.local_epochs: 50, data.partition: dirichlet, data.dirichlet_alpha: 0.1}}
+  - {name: small10_epochs50,
+     set: {data.samples_per_client: 10, data.batch_size: 10, training.local_epochs: 50}}
