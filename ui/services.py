@@ -46,11 +46,7 @@ def defense_names() -> list[str]:
 
 def component(kind: str, name: str):
     """Componente do catálogo, ligado ou não (None para "none" ou nome desconhecido)."""
-    if name in (None, "none"):
-        return None
-    listing = {"attack": catalog.attacks, "defense": catalog.defenses, "model": catalog.models,
-               "dataset": catalog.datasets}[kind]
-    return listing(True).get(name)
+    return None if name in (None, "none") else catalog.find(kind, name)
 
 
 def model_names() -> list[str]:
@@ -483,6 +479,11 @@ def validate_config(cfg: dict) -> tuple[list[str], list[str]]:
     return errors, warnings
 
 
+def _highlights(attack: str | None) -> tuple:
+    comp = component("attack", attack)
+    return comp.extra.get("highlights") or () if comp is not None else ()
+
+
 def list_runs(root: Path | None = None) -> pd.DataFrame:
     """Tabela das execuções (uma linha por diretório com summary.json), mais recentes primeiro.
 
@@ -490,8 +491,7 @@ def list_runs(root: Path | None = None) -> pd.DataFrame:
     que não declara, as primeiras que ele devolveu.
     """
     cols = ["run", "name", "seed", "rounds", "defense", "attack", "final_accuracy"]
-    highlights = {c.name: c.extra.get("highlights") or () for c in catalog.attacks(True).values()}
-    cols += list(dict.fromkeys(k for keys in highlights.values() for k in keys))
+    cols += list(dict.fromkeys(k for name in catalog.attacks(True) for k in _highlights(name)))
     rows = []
     dirs = {p.name: p for p in sorted(Path(root or RESULTS_DIR).glob("*__seed*"))}
     if root is None and Path(FROZEN_RUNS_DIR).exists():
@@ -515,7 +515,7 @@ def list_runs(root: Path | None = None) -> pd.DataFrame:
                 "defense": (summary.get("defense") or {}).get("name"),
                 "attack": att.get("attack"),
                 "final_accuracy": summary["final"]["accuracy"],
-                **{k: att[k] for k in highlights.get(att.get("attack")) or _scalar_keys(att)[:4] if k in att},
+                **{k: att[k] for k in _highlights(att.get("attack")) or _scalar_keys(att)[:4] if k in att},
             }
         )
     cols += [k for row in rows for k in row if k not in cols]
@@ -546,32 +546,6 @@ def load_run(run_dir: Path) -> dict:
         "rounds": pd.read_csv(rounds) if rounds.exists() else pd.DataFrame(),
         "artifacts": dict(np.load(art)) if art.exists() else {},
     }
-
-
-def inversion_table(attack: dict) -> pd.DataFrame:
-    """Métricas de inversão por (classe, método)."""
-    rows = []
-    for cls, entry in (attack.get("per_class") or {}).items():
-        for method in ("loss", "naive"):
-            if method in entry:
-                rows.append({"classe": int(cls), "método": method,
-                             **{k: v for k, v in entry[method].items() if k != "match_index"}})
-    return pd.DataFrame(rows)
-
-
-def inversion_images(artifacts: dict, cls: int, image_shape=(28, 28)) -> dict:
-    """{'real': img|None, 'loss': img|None, 'naive': img|None} para a classe `cls`."""
-
-    def get(key):
-        arr = artifacts.get(key)
-        return None if arr is None else np.asarray(arr).reshape(image_shape)
-
-    real = get(f"match__loss__{cls}")
-    if real is None:
-        real = get(f"match__naive__{cls}")
-    return {"real": real, "loss": get(f"recon__loss__{cls}"), "naive": get(f"recon__naive__{cls}"),
-            "loss_control": get(f"control__recon__loss__{cls}"),
-            "naive_control": get(f"control__recon__naive__{cls}")}
 
 
 def load_sweep(root: Path | None = None) -> tuple[pd.DataFrame, pd.DataFrame]:

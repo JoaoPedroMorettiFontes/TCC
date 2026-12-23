@@ -26,8 +26,9 @@ cliente contra dois ataques de inversão de modelo (loss-based e naive), num FL 
 MNIST. O TCC transforma aquele experimento em plataforma, repete-o com controles e o estende com
 as defesas da proposta (agregação segura e criptografia homomórfica) e com LoRA.
 
-**Núcleo e extensões.** O **núcleo** é o que vem de [12] e da proposta: o FL determinístico, a
-inversão de modelo, as três defesas, os custos e o LoRA. Os outros ataques, todos da literatura,
+**Núcleo e extensões.** O **núcleo** é o que vem de [12] e da proposta: o FL determinístico, os
+dois ataques de inversão de modelo do artigo (o loss-based e o naive, cada um um componente
+próprio), as três defesas, os custos e o LoRA. Os outros ataques, todos da literatura,
 são **extensões** em `plugins/`: o isolamento de contribuições e a inversão de gradientes, que a
 proposta nomeia, e dois exemplos curtos. Qualquer ataque ou defesa pode ser acrescentado,
 desligado ou removido sem alterar a plataforma (seção 4.9).
@@ -41,22 +42,26 @@ que cada defesa muda nisso, a que custo?
    plataforma chega aos valores das figuras: SSIM 0,281 contra ≈0,271, acurácia 0,94 contra
    ≈0,941, e, entre os níveis testados, a primeira queda significativa de acurácia em sigma = 0,07
    (seção 6.1).
-2. **A inversão de modelo revela a classe, não o cliente.** O loss-based desenha a forma do dígito
+2. **Os dois ataques revelam a classe, não o cliente.** O loss-based desenha a forma do dígito
    pedido: a correlação com a média das fotos do cliente é 0,72, com 10 de 10 dígitos certos.
-   Mas o mesmo ataque no modelo global, antes de o cliente treinar, também dá 0,72. O que a
-   última atualização do cliente acrescenta existe e é consistente (ganho mediano de 0,007,
-   positivo em 96% das sementes), mas é menos de 1% do valor. Quando os dados do cliente são muito
-   desbalanceados, chega a cerca de 4% (seção 6.1).
+   O naive, que não usa gradiente, chega à mesma classe com muito menos nitidez: 0,30, também com
+   10 de 10. Nos dois, o mesmo ataque no modelo global, antes de o cliente treinar, dá quase o
+   mesmo valor. O que a última atualização do cliente acrescenta existe e é consistente, mas é
+   menos de 1% do valor (loss-based: ganho mediano de 0,007, positivo em 96% das sementes; naive:
+   0,002, em 84%). Quando os dados do cliente são muito desbalanceados, chega a cerca de 4% no
+   loss-based e 7% no naive (seção 6.1).
 3. **A SSIM sozinha engana.** Uma imagem toda preta tem SSIM maior (0,325) que a reconstrução,
    porque o fundo dos dígitos é preto. Por isso toda execução tem controles, e a inversão de
    modelo ganhou uma medida da forma, que dá 0 para uma imagem vazia (seção 3.6).
-4. **Agregação segura e CKKS não impedem a inversão de modelo; o ruído a enfraquece.** O servidor
-   sempre tem o modelo global, e ele basta: correlação 0,72 sem defesa, com agregação segura e com
-   CKKS. O ruído de sigma = 0,05 a leva a 0,24 e custa 4 pontos de acurácia (`defesas_inversao`,
-   seção 6.2). O ruído usado não tem garantia formal de DP (seção 3.7).
-5. **Com LoRA, posto menor revela menos e também aprende menos.** Do ajuste completo ao posto 4, a
-   correlação cai de 0,25 para 0,09 e a acurácia, de 0,82 para 0,67, com 20 vezes menos dados
-   enviados. A suíte não separa proteção de aprendizado pior (`lora_inversao`, seção 6.3).
+4. **Agregação segura e CKKS não impedem nenhum dos dois; o ruído enfraquece ambos.** O servidor
+   sempre tem o modelo global, e ele basta. Sem defesa, com agregação segura e com CKKS, a
+   correlação é 0,72 no loss-based e 0,28 a 0,29 no naive. O ruído de sigma = 0,05 as leva a 0,24
+   e 0,08 e custa 4 pontos de acurácia (`defesas_inversao`, seção 6.2). O ruído usado não tem
+   garantia formal de DP (seção 3.7).
+5. **Com LoRA, posto menor revela menos no loss-based e também aprende menos.** Do ajuste completo
+   ao posto 4, a correlação dele cai de 0,25 para 0,09 e a acurácia, de 0,82 para 0,67, com 20
+   vezes menos dados enviados. O naive não segue a ordem dos postos. A suíte não separa proteção de
+   aprendizado pior (`lora_inversao`, seção 6.3).
 6. **Custos das defesas** (seção 6.4). O CKKS envia cerca de 20 vezes o vetor em claro, multiplica
    o tempo das rodadas por 2 a 7 conforme o modelo e acrescenta de 44 a 62 MB de memória; ruído e
    máscaras custam milissegundos.
@@ -244,29 +249,56 @@ limiar), e não o FedAvg-FHEMK. A ponte entre os dois é a direção futura que 
 indicam [33, seção 8]: com tolerância a abandono e entrada e saída de clientes, voltam a
 existir rodadas com subconjuntos diferentes, e com elas o isolamento.
 
-### 3.3 O ataque do núcleo: inversão de modelo [11, 12]
+### 3.3 Os ataques do núcleo: loss-based e naive [11, 12]
 
-É o ataque do artigo SBSeg 2025 [12], de onde o TCC parte, nas duas variantes avaliadas lá
-(`attacks/model_inversion/`). Os das seções 3.4 e 3.5 vêm da literatura e entram na plataforma
-como extensões (`plugins/`, seção 4.9).
+São os dois ataques avaliados no artigo SBSeg 2025 [12], de onde o TCC parte. São **ataques
+diferentes**, com nomes, parâmetros e resultados próprios na plataforma (`attack.name: loss_based` e
+`attack.name: naive`). O que têm em comum é a classe, inversão de modelo: os dois recebem um modelo e
+procuram uma imagem que ele classifique como uma classe-alvo. O modo de procurar é outro, e o que o
+atacante precisa ter também.
 
-Recebe os **pesos** de um modelo (no artigo, os pesos locais do cliente-alvo) e procura uma
-imagem que o modelo classifique como uma classe-alvo:
+| | loss-based (3.3.1) | naive (3.3.2) |
+| --- | --- | --- |
+| como procura | descida de gradiente nos pixels | mudanças aleatórias, aceitas se não pioram |
+| o que usa do modelo | os pesos, para calcular o gradiente (caixa branca) | só a confiança na classe, a cada consulta (caixa preta) |
+| de onde parte | imagem vazia | 50 pixels acesos ao acaso |
+| quando para | 3000 iterações | confiança 0,999 ou 3000 iterações |
+| é aleatório? | não: mesmo modelo, mesma imagem | sim: depende da semente |
+| código | `attacks/model_inversion/loss_based.py` | `attacks/model_inversion/naive.py` |
 
-- **loss-based**: parte de uma imagem nula e faz descida de gradiente na entropia cruzada da
-  classe-alvo em relação aos pixels (taxa 0,01; 3000 iterações; pixels cortados em [0, 1]);
-- **naive**: parte de uma imagem com 50 pixels aleatórios e perturba 30 pixels por vez,
-  aceitando a mudança se a confiança da classe não cair (até 0,999 ou 3000 iterações).
+Os ataques das seções 3.4 e 3.5 vêm da literatura e entram na plataforma como extensões
+(`plugins/`, seção 4.9).
 
-A reconstrução é comparada com a imagem real da classe-alvo, no cliente, de maior SSIM. A ideia
-vem de Fredrikson et al. [11]: modelos que expõem confiança permitem sintetizar entradas
+#### 3.3.1 Loss-based
+
+Parte de uma imagem nula e faz descida de gradiente na entropia cruzada da classe-alvo em relação
+aos pixels (taxa 0,01; 3000 iterações; pixels cortados em [0, 1]). A cada passo, todos os pixels se
+movem um pouco na direção que mais convence o modelo.
+
+A ideia vem de Fredrikson et al. [11]: modelos que expõem confiança permitem sintetizar entradas
 representativas de uma classe. O loss-based é uma variante do MI-FACE de [11, seção 5.2], que
-minimiza 1 - probabilidade da classe com parada antecipada; aqui a perda é a entropia cruzada,
-sem parada antecipada e com corte em [0, 1]. Diferença de cenário que pesa na interpretação: em
-[11] cada classe é uma pessoa (rostos), então reconstruir a classe é reconstruir alguém; no
-MNIST uma classe é um dígito compartilhado por todos os clientes, e reconstruir "o 3" não revela
-dados de um cliente específico (seção 6.1). Observação de fidelidade: o código do artigo declara
-momento 0,9 no loss-based mas não o aplica; a plataforma usa 0 por padrão e expõe o parâmetro.
+minimiza 1 - probabilidade da classe com parada antecipada; aqui a perda é a entropia cruzada, sem
+parada antecipada e com corte em [0, 1]. Observação de fidelidade: o código do artigo declara
+momento 0,9 mas não o aplica; a plataforma usa 0 por padrão e expõe o parâmetro.
+
+#### 3.3.2 Naive
+
+Parte de uma imagem com 50 pixels acesos ao acaso, com valores entre 0,5 e 1. A cada iteração soma um
+ruído de desvio 0,02 a 30 pixels sorteados e fica com a mudança se a confiança do modelo na classe
+não cair (até 0,999 ou 3000 iterações). Não calcula gradiente: só consulta o modelo. É uma busca por
+tentativa e erro, por isso o desenho sai granulado, com restos dos pixels iniciais.
+
+Como não precisa dos pesos, serviria também a quem só pode consultar o modelo. Nas execuções deste
+trabalho os dois ataques partem do mesmo servidor e do mesmo modelo, como em [12], e recebem o mesmo
+número máximo de iterações.
+
+#### 3.3.3 O que os dois têm em comum: medida, modelo invertido e controles
+
+A reconstrução é comparada com a imagem real da classe-alvo, no cliente, de maior SSIM, e com a
+imagem média da classe (seção 3.6). Diferença de cenário que pesa na interpretação: em [11] cada
+classe é uma pessoa (rostos), então reconstruir a classe é reconstruir alguém; no MNIST uma classe é
+um dígito compartilhado por todos os clientes, e reconstruir "o 3" não revela dados de um cliente
+específico (seção 6.1).
 
 **O que o servidor inverte** (`attack.regime`). São três entradas possíveis, conforme o que ele vê:
 
@@ -278,7 +310,14 @@ momento 0,9 no loss-based mas não o aplica; a plataforma usa 0 por padrão e ex
 
 O regime `global` responde a uma pergunta que o artigo não fazia: agregação segura e cifra
 homomórfica escondem as atualizações, mas o modelo agregado sai em claro no fim de cada rodada.
-Se a inversão de modelo só precisa dele, essas defesas não a atingem (seção 6.2).
+Se os ataques só precisam dele, essas defesas não os atingem (seção 6.2).
+
+**Como as suítes comparam os dois.** Treinar o mesmo modelo duas vezes, uma por ataque, seria
+desperdício. As suítes usam `attack.name: model_inversion`, um registro que treina uma vez e roda os
+dois ataques, um depois do outro, sobre o mesmo modelo (`attacks/model_inversion/paired.py`). Não é
+um terceiro ataque: não aparece na interface, e cada ataque dá os mesmos números, bit a bit, que
+rodando sozinho (`tests/test_model_inversion.py`). As medidas de cada um têm o próprio sufixo:
+`mean_ssim_loss` e `mean_ssim_naive`, por exemplo.
 
 ### 3.4 Extensão: isolamento de contribuições multi-rodada [14, 13]
 
@@ -688,15 +727,17 @@ federated/   núcleo federado
   participant_selection.py full, fixed_group, random, pairs, rotation, batch_partition
   state.py                 achatar/reconstruir estados, aplicar delta
   types.py                 ClientUpdate, RoundObservation, GroundTruth
-attacks/                   NÚCLEO: o contrato de um ataque e a inversão de modelo
+attacks/                   NÚCLEO: o contrato de um ataque e os dois ataques de [12]
   base.py                  interface Attack (prepare, observe, finalize, propose_participants, compare)
                            e RunContext (o que a execução entrega ao ataque)
   visual.py                formato comum das imagens de um ataque: real, reconstrução, controle, etapas
-  catalogo.py              registro da inversão de modelo no catálogo (parâmetros, validação)
+  catalogo.py              registro do loss-based e do naive no catálogo (parâmetros, validação)
   common.py                known_updates (o que o servidor obtém em claro ou por subtração) e
                            UpdateCollector: delta de um cliente por regime (individual ou isolado)
-  model_inversion/         o ataque de [12]: inversion.py (loss-based, naive e medidas), attack.py
-                           (regimes e controles), interface.py (painéis), analysis.py (figura)
+  model_inversion/         loss_based.py e naive.py (um ataque em cada); base.py (o que têm em comum:
+                           modelo invertido e controles), metrics.py (medidas), paired.py (os dois
+                           sobre o mesmo modelo, para as suítes), interface.py (painéis de cada um),
+                           analysis.py (tabelas e figuras de cada um)
 defenses/    NÚCLEO: dp/ (ruído gaussiano local, a defesa de [12]), secure_agg/ (máscaras
              pareadas), he/ (CKKS, TenSEAL); catalogo.py (registro das três); base.py (contratos
              da defesa de cliente e da defesa no servidor)
@@ -784,13 +825,16 @@ notes/       notas de resultados e figuras
 | `defense.dp.noise_scale`, `clip_norm`, `convention` | real, real, absolute ou relative_delta (padrão) | ruído gaussiano local (seção 3.7); todas as suítes declaram `absolute` |
 | `aggregation.name` | fedavg | agregador do servidor (o único do núcleo; uma defesa de extensão pode trocá-lo) |
 | `defense.he.poly_modulus_degree`, `coeff_mod_bit_sizes`, `global_scale_bits` | | parâmetros CKKS |
-| `attack.name` | none ou um nome do catálogo: model_inversion (núcleo) e as extensões de `plugins/` (contribution_isolation, gradient_inversion, inferencia_rotulos) | ataque (seção 4.9) |
+| `attack.name` | none ou um nome do catálogo: loss_based e naive (núcleo; model_inversion roda os dois sobre o mesmo modelo, para as suítes) e as extensões de `plugins/` (contribution_isolation, gradient_inversion, inferencia_rotulos) | ataque (seção 4.9) |
 | `plugins` | lista de caminhos .py ou módulos | extensões a carregar além das de `plugins/` |
 | `attack.attack_round` | inteiro (padrão 0) | rodada em que o ataque age, com o que viu até ela; 0 = depois da última |
-| `attack.target_client`, `regime`, `controls` | inteiro, auto/individual/aggregate (e global na inversão de modelo), bool | alvo, o que o ataque usa (seção 3.3), controles |
+| `attack.target_client`, `regime`, `controls` | inteiro, auto/individual/aggregate (e global no loss-based e no naive), bool | alvo, o que o ataque usa (seção 3.3), controles |
 | `attack.control_client`, `success_ssim` | inteiro, real (padrão 0,5) | inversão de gradientes: cliente do controle (padrão: o primeiro com delta diferente do alvo); limiar de amostra recuperada |
-| `attack.target_classes`, `loss_params`, `naive_params` | lista, dicionários | inversão de modelo: classes atacadas (padrão: todas presentes no alvo) e parâmetros dos dois métodos |
-| `attack.methods` | loss/naive ou analytic/matching/imprint | métodos (imprint exige `server.model_manipulation`, congelamento e MLP com ReLU) |
+| `attack.target_classes` | lista | loss-based e naive: classes atacadas (padrão: as dez) |
+| `attack.iterations`, `learning_rate`, `momentum` | inteiro, real, real (padrões 3000; 0,01; 0) | só no loss-based |
+| `attack.max_iterations`, `perturbation_pixels`, `sigma`, `init_pixels`, `target_certainty` | padrões 3000; 30; 0,02; 50; 0,999 | só no naive |
+| `attack.methods`, `loss_params`, `naive_params` | loss/naive, dicionários | só em `model_inversion` (suítes): quais ataques rodar e as opções de cada um |
+| `attack.methods` | analytic/matching/imprint | inversão de gradientes: métodos (imprint exige `server.model_manipulation`, congelamento e MLP com ReLU) |
 | `attack.labels`, `init`, `average_individual` | inferred/known/optimize, random/analytic, bool | hipóteses da inversão de gradientes |
 | `attack.imprint_row_noise` | número >= 0 (padrão 0) | ruído nas linhas da camada adulterada pelo imprint, para escapar de uma verificação do cliente (seção 6.10) |
 | `attack.ssim_window` | uniform7 (padrão), gaussian11 | janela da SSIM na avaliação da inversão de gradientes: uniforme 7x7 do scikit-image ou gaussiana 11x11 de [39]; não muda o ataque |
@@ -829,17 +873,17 @@ e figuras; lendo a cópia congelada `resultados_suites/` (o padrão), ele não r
   Botões podem levar a outra aba: "Executar experimento" abre a aba Ao vivo, e "Abrir na aba
   Resultados" (vitrine) seleciona a execução e muda para Resultados. Leituras pesadas (execuções
   e os `.npz` do isolamento) ficam em cache até os arquivos mudarem.
-- **Início**: abre com o **núcleo**. A vitrine da inversão de modelo tem três cenários (o que a
-  inversão mostra, defesa com ruído, agregação segura), em linguagem para quem não conhece o
-  assunto. Cada um tem um título que diz o resultado, um parágrafo explicando o que acontece e uma
-  grade com os dígitos de 0 a 9 nas colunas: a foto real mais parecida e os desenhos do loss-based
-  e do naive, pelo modelo do cliente e pelo controle. Embaixo de cada desenho, a correlação com a
+- **Início**: abre com o **núcleo**, uma seção para o loss-based e outra para o naive. Cada uma tem
+  três cenários (sem defesa, defesa com ruído, agregação segura), em linguagem para quem não conhece
+  o assunto. Cada cenário tem um título que diz o resultado, um parágrafo explicando o que acontece e
+  uma grade com os dígitos de 0 a 9 nas colunas: a foto real mais parecida e os desenhos daquele
+  ataque, pelo modelo do cliente e pelo controle. Embaixo de cada desenho, a correlação com a
   média das fotos daquele dígito (seção 3.6). Uma linha de resultado fecha o cenário; precisão,
   configuração e nome da execução ficam em "Detalhes técnicos". O modelo global do controle não é
   "um modelo que nunca viu o cliente": nas 49 rodadas anteriores o cliente também treinou, diluído
   na média dos 5. A comparação mede, portanto, o que a atualização observada acrescenta, não tudo
-  o que o cliente contribuiu. Logo abaixo, os gráficos de privacidade e utilidade por nível de
-  ruído (suíte `replication_check`, 50 sementes por nível). Num painel recolhido, o diagrama do
+  o que o cliente contribuiu. Logo abaixo, os gráficos de privacidade e utilidade daquele ataque por
+  nível de ruído (suíte `replication_check`, 50 sementes por nível). Num painel recolhido, o diagrama do
   modelo de ameaça de qualquer cenário e como navegar.
   O diagrama é o mesmo desenho da prévia (abaixo).
   Depois vêm as **extensões** instaladas, cada uma com os cenários dela (servidor vê a
@@ -942,7 +986,7 @@ passam mesmo sem nenhuma extensão. O que cada arquivo garante:
 | test_aggregation | FedAvg e equivalência delta x média de modelos; o servidor agrega pelo agregador configurado; a média coincide com a função de agregação do FedAvg do Flower |
 | test_crypto | máscaras se cancelam; soma CKKS correta dentro da tolerância |
 | test_participation | políticas de seleção; partição Dirichlet válida |
-| test_model_inversion | regimes (individual, global e a escolha automática sem extensão de isolamento); a correlação com a classe separa um dígito de uma imagem vazia; gravar as etapas da imagem não muda o resultado; porte do loss-based comparado a uma cópia NumPy do código original; o naive é testado pelo comportamento (aceita só mudanças que não baixam a confiança), não contra o original |
+| test_model_inversion | regimes (individual, global e a escolha automática sem extensão de isolamento); a correlação com a classe separa um dígito de uma imagem vazia; gravar as etapas da imagem não muda o resultado; loss-based e naive rodando sozinhos dão os mesmos números e imagens que na execução pareada das suítes; porte do loss-based comparado a uma cópia NumPy do código original; o naive é testado pelo comportamento (aceita só mudanças que não baixam a confiança), não contra o original |
 | test_freeze_controls | aquecimento/congelamento e controles da inversão |
 | test_suite | sobrescritas, extração, comparação pareada por semente (e Mann-Whitney sem sementes), Holm, Wilcoxon do ganho, retomada e reparo de `rows.jsonl` |
 | test_lora | estado federado só com os adaptadores; modelo-base congelado; LoRA começa igual à base; adaptador só na primeira camada |
@@ -952,7 +996,7 @@ passam mesmo sem nenhuma extensão. O que cada arquivo garante:
 | test_live | eventos de progresso (codificação das imagens, limite de frequência, leitura incremental com linha incompleta); acompanhar não muda os resultados; contagem de parâmetros da CNN e da MLP; disparo real em subprocesso termina com evento final; seletores da interface vêm do catálogo |
 | test_diagnostics | diagnóstico: rede que não aprendeu (com a causa), modelo fixo, perda NaN, treino saudável, sem veredito prematuro ao vivo; inversão igual à imagem em branco; o zero dos quadros com sinal sai exato e quadros nulos são reconhecidos, inclusive em eventos antigos; progresso da fila |
 | test_server_access | acesso do servidor: no modo `partial` ele vê só os clientes listados, também sob agregação segura e CKKS; um único escondido sai por subtração e é igual ao delta verdadeiro; a rodada do ataque limita o que ele usa sem mudar o treino; a prévia coincide com a execução |
-| test_catalog | núcleo e extensões separados; **o núcleo roda inteiro, com a interface, num processo em que `plugins/` não existe**; qualquer ataque ou defesa desliga e religa, e desligado não aparece nem roda; uma pasta nova em `plugins/` entra sozinha com as suas configurações e suítes e some quando é apagada; uma extensão com erro não derruba a plataforma; uma extensão declarada no YAML roda de ponta a ponta; nome repetido exige substituição explícita; os padrões declarados de **todos** os componentes são os do código; defesa no servidor, modelo e conjunto de dados de extensão rodam de ponta a ponta; os exemplos do `plugins/README.md` são executados como estão escritos |
+| test_catalog | núcleo e extensões separados; **o núcleo roda inteiro, com a interface, num processo em que `plugins/` não existe**; qualquer ataque ou defesa desliga e religa, e desligado não aparece nem roda; uma pasta nova em `plugins/` entra sozinha com as suas configurações e suítes e some quando é apagada; uma extensão com erro não derruba a plataforma; uma extensão declarada no YAML roda de ponta a ponta; o registro pareado das suítes não aparece como ataque e exige os dois ligados; nome repetido exige substituição explícita; os padrões declarados de **todos** os componentes são os do código; defesa no servidor, modelo e conjunto de dados de extensão rodam de ponta a ponta; os exemplos do `plugins/README.md` são executados como estão escritos |
 | **contribution_isolation**: test_isolation_attack, test_isolation_platform, test_flower_isolation | recuperação exata com posto completo e falha com posto 1; o serviço de isolamento chega aos outros ataques; aquecimento seguido de isolamento exato; painel ao vivo e diagnóstico; o mesmo cenário no Flower (só Linux ou WSL) |
 | **gradient_inversion**: test_gradient_inversion | SSIM vetorizado idêntico ao scikit-image nas duas janelas (uniforme 7x7 e gaussiana 11x11); analítico exato para 1 amostra; contagem de rótulos (com uma amostra, a regra de sinal do iDLG); casamento recupera 1 amostra; fração recuperada do casamento um a um; branco nas duas escalas; rótulos alinhados ao início analítico; lote fixo forma partição e limita o posto; leitura de `data.batch_size`; execução ponta a ponta (individual e sob agregação segura) |
 | test_imprint | construção da camada adulterada; recuperação exata num passo de amostras em faixas distintas; o servidor só adultera nas rodadas congeladas e a acurácia relatada é a do modelo honesto; validação (capacidade, congelamento, MLP com ReLU); ruído nas linhas (sem ruído, o estado de antes; com ruído, só a primeira camada muda e o cosseno entre linhas cai); estatística do maior cosseno entre linhas |
@@ -964,13 +1008,14 @@ passam mesmo sem nenhuma extensão. O que cada arquivo garante:
 pip install -r requirements.txt
 python -m pytest -q -p no:warnings
 streamlit run ui/app.py
-python -m experiments.runner --config paper_replication     # o cenário de [12]; aceita nome ou caminho
+python -m experiments.runner --config vitrine_loss_based    # o loss-based no cenário de [12]; aceita nome ou caminho
+python -m experiments.runner --config vitrine_naive         # o naive no mesmo cenário
 python scripts/run_suite.py replication_check --out results/suites/replication_check --workers 5
 python scripts/run_queue.py defesas_inversao lora_inversao --root results/suites --workers 5
 python scripts/make_report.py --results results/suites --out notes/figuras
 python scripts/demo_runs.py          # execuções curadas em results/ (as de extensões, se instaladas)
-python scripts/vitrine_runs.py       # cenários da vitrine (~20 min) + figuras vitrine_inversao_modelo e vitrine
-python scripts/vitrine_runs.py model_inversion mi_     # só os do núcleo (~2 min)
+python scripts/vitrine_runs.py       # cenários da vitrine (~20 min) + figuras vitrine_loss_based, vitrine_naive e vitrine
+python scripts/vitrine_runs.py loss_based naive     # só os do núcleo (~2 min)
 python scripts/sweep_vitrine.py D sweep_D.jsonl 3   # varreduras exploratórias A a E (seções 6.10 e 6.11)
 python scripts/freeze_results.py     # copia os CSVs de results/suites para resultados_suites/ (+ hashes)
 python scripts/freeze_results.py --vitrine   # cópia leve das execuções vitrine_* (resultados_vitrine/)
@@ -1005,7 +1050,7 @@ gravar os eventos numa pasta de `results/_live/`, por exemplo
 
 | | O que contém | Onde fica |
 | --- | --- | --- |
-| **Núcleo** | o ambiente federado, o registro e a medição; o ataque de [12] (inversão de modelo, loss-based e naive); as três defesas da proposta (ruído gaussiano, que é a de [12], agregação segura e CKKS); os modelos, inclusive o LoRA | `federated/`, `attacks/`, `defenses/`, `models/`, `experiments/` |
+| **Núcleo** | o ambiente federado, o registro e a medição; os dois ataques de [12], loss-based e naive, cada um um componente; as três defesas da proposta (ruído gaussiano, que é a de [12], agregação segura e CKKS); os modelos, inclusive o LoRA | `federated/`, `attacks/`, `defenses/`, `models/`, `experiments/` |
 | **Extensões** | outros ataques da literatura (isolamento multi-rodada, inversão de gradientes com pertencimento e imprint) e os dois exemplos de um arquivo só (inferência de rótulos, poda do delta) | `plugins/` |
 
 Os dois ataques que a proposta nomeia além do artigo, a inversão de gradientes e o isolamento de
@@ -1014,8 +1059,8 @@ usaria para acrescentar um ataque, o que serve de prova de que ela basta para at
 
 O núcleo **não importa nada** de `plugins/`. Um teste o roda inteiro, com a interface, num processo
 em que essa pasta não existe. O que uma extensão oferece a outros componentes passa pelo catálogo
-como **capacidade**: a do isolamento se chama `isolate_updates`, e com ela a inversão de modelo e a
-de gradientes passam a funcionar sobre agregados. Sem essa extensão, elas continuam valendo
+como **capacidade**: a do isolamento se chama `isolate_updates`, e com ela o loss-based, o naive e a
+inversão de gradientes passam a funcionar sobre agregados. Sem essa extensão, eles continuam valendo
 quando o servidor vê cada delta.
 
 **O que se pode fazer com qualquer ataque, defesa, modelo ou conjunto de dados:**
@@ -1040,8 +1085,8 @@ nenhum outro arquivo:
   próprio modelo, inclusive de um modelo de extensão;
 - a aba Resultados mostra as métricas, os pares ataque x controle e as imagens de qualquer
   ataque. Um ataque pode trazer painéis próprios num módulo `interface.py` (vitrine, resultados,
-  ao vivo, diagnóstico) e figuras num `analysis.py`; a inversão de modelo usa os mesmos ganchos
-  que as extensões.
+  ao vivo, diagnóstico) e figuras num `analysis.py`; o loss-based e o naive usam os mesmos ganchos
+  que as extensões, cada um com os seus painéis.
 
 Uma extensão em pasta pode trazer `configs/` (cenários, que aparecem na interface), `suites/` e
 `tests/`. Um arquivo com erro aparece na interface e não derruba os demais. O passo a passo, com
@@ -1163,7 +1208,7 @@ acurácia nos dados do alvo 0,94), `gi_capacity` (h = 10, n = 50: 2% e AUC 0,69;
 29%), `lora_rank` (r = 1: 0%, AUC 0,72, acurácia 0,18) e `gi_dp` (média de 20 observações com
 sigma = 0,002: analítico 6%). Os CSVs estão em `resultados_suites/`. Três diferenças esperadas, nenhuma de conclusão: (1) tempos de relógio dependem da carga da máquina (esta execução rodou junto com outras tarefas; nas tabelas desta seção ficam os tempos da execução original, numa máquina sem outras cargas); (2) nas condições com CKKS, o ruído da cifragem não é controlado pela semente e muda o erro numérico na terceira casa (2,82e-6 para 2,83e-6) e o SSIM do casamento em cerca de 0,002; (3) a `gi_regimes` original usava o controle antigo dos lotes fixos; a refeita já usa o corrigido (ressalva na seção 6.8).
 
-### 6.1 Inversão de modelo, loss-based e naive [11, 12] (refeita com lote completo)
+### 6.1 A réplica de [12]: loss-based e naive (refeita com lote completo)
 
 Três suítes no cenário do artigo (`paper_replication.yaml`: 5 clientes, 50 amostras cada, MLP
 784-10-10, 5 passos de gradiente em lote completo por rodada, taxa 0,1, DP absoluta sobre os
@@ -1175,158 +1220,209 @@ estado sem a atualização local da rodada atacada. O ganho mede, portanto, o qu
 observada pelo servidor acrescenta. O modelo global já contém as rodadas anteriores do próprio
 alvo, então o ganho não mede tudo o que o cliente contribuiu ao longo do processo.
 
+Cada ataque tem as próprias tabelas, com o próprio controle. Eles rodam sobre os mesmos modelos
+treinados (seção 3.3.3), então a acurácia de cada nível de ruído é a mesma para os dois.
+
 **`replication_check` (6 níveis de ruído, 50 sementes cada; ataque na rodada 50, modelo
-evoluindo).** Entre parênteses, os valores lidos das figuras do artigo (seção 5); "% > 0" é a
-fração de sementes com ganho positivo.
+evoluindo).** Os valores com ≈ foram lidos das figuras do artigo (seção 5). A correlação compara o
+desenho com a média das fotos do cliente naquele dígito (seção 3.6) e vale 0 para uma imagem em
+branco; o SSIM da imagem em branco é 0,325 em todos os níveis. "% > 0" é a fração de sementes com
+ganho positivo. Figura: `notes/figuras/replication_check.png`.
 
-| sigma | acurácia nos dados do alvo | SSIM loss-based | SSIM do controle | ganho do loss-based (% > 0; p) | SSIM naive |
-| --- | --- | --- | --- | --- | --- |
-| 0 | 0,94 (≈0,941) | 0,281 (≈0,271) | 0,282 | -0,0004 (34%; p = 0,50) | 0,146 (≈0,142) |
-| 0,02 | 0,96 | 0,128 | 0,133 | -0,006 (2%; p < 1e-4) | 0,096 |
-| 0,05 | 0,94 | 0,046 (≈0,051) | 0,048 | -0,002 (12%; p < 1e-4) | 0,047 (≈0,047) |
-| 0,07 | **0,90** (p < 1e-4) | 0,037 | 0,037 | -0,0009 (40%; p = 0,32) | 0,035 |
-| 0,10 | 0,84 (≈0,825) | 0,041 | 0,044 | -0,001 (40%; p = 0,14) | 0,028 |
-| 0,15 | 0,71 | 0,065 | 0,069 | +0,005 (58%; p = 0,50) | 0,025 |
+*Loss-based:*
 
-A imagem em branco dá SSIM 0,325 em todos os níveis, porque não depende do modelo. Figura:
-`notes/figuras/replication_check.png`.
+| sigma | acurácia nos dados do alvo | correlação (controle) | ganho (% > 0; p) | dígitos certos | SSIM (controle) | ganho de SSIM (% > 0; p) |
+| --- | --- | --- | --- | --- | --- | --- |
+| 0 | 0,94 (≈0,941) | 0,724 (0,722) | +0,007 (96%; p < 1e-4) | 10 de 10 | 0,281 (0,282); ≈0,271 em [12] | -0,0004 (34%; p = 0,50) |
+| 0,02 | 0,96 | 0,464 (0,471) | -0,007 (2%; p < 1e-4) | 10 de 10 | 0,128 (0,133) | -0,006 (2%; p < 1e-4) |
+| 0,05 | 0,94 | 0,231 (0,236) | -0,006 (32%; p = 0,018) | 9 de 10 | 0,046 (0,048); ≈0,051 em [12] | -0,002 (12%; p < 1e-4) |
+| 0,07 | **0,90** (p < 1e-4) | 0,163 (0,166) | -0,004 (34%; p = 0,07) | 9 de 10 | 0,037 (0,037) | -0,0009 (40%; p = 0,32) |
+| 0,10 | 0,84 (≈0,825) | 0,110 (0,112) | +0,0003 (50%; p = 0,79) | 7 de 10 | 0,041 (0,044) | -0,001 (40%; p = 0,14) |
+| 0,15 | 0,71 | 0,059 (0,060) | +0,002 (56%; p = 0,35) | 5 de 10 | 0,065 (0,069) | +0,005 (58%; p = 0,50) |
 
-A mesma suíte medida pela **correlação** entre o desenho e a média das fotos do cliente naquele dígito
-(seção 3.6), em que a imagem em branco vale 0:
+A queda da correlação em relação a sigma = 0 é significativa em todos os níveis (p < 1e-4); a dos
+dígitos certos, a partir de sigma = 0,05.
 
-| sigma | correlação loss-based (controle) | ganho do loss-based (% > 0; p) | dígitos certos | correlação naive (controle) | dígitos certos, naive |
-| --- | --- | --- | --- | --- | --- |
-| 0 | 0,724 (0,722) | +0,007 (96%; p < 1e-4) | 10 de 10 | 0,295 (0,292) | 10 de 10 |
-| 0,02 | 0,464 (0,471) | -0,007 (2%; p < 1e-4) | 10 de 10 | 0,184 (0,187) | 10 de 10 |
-| 0,05 | 0,231 (0,236) | -0,006 (32%; p = 0,018) | 9 de 10 | 0,074 (0,077) | 6 de 10 |
-| 0,07 | 0,163 (0,166) | -0,004 (34%; p = 0,07) | 9 de 10 | 0,040 (0,046) | 4 de 10 |
-| 0,10 | 0,110 (0,112) | +0,0003 (50%; p = 0,79) | 7 de 10 | 0,022 (0,024) | 2 de 10 |
-| 0,15 | 0,059 (0,060) | +0,002 (56%; p = 0,35) | 5 de 10 | 0,011 (0,012) | 2 de 10 |
+*Naive:*
 
-A queda da correlação do loss-based em relação a sigma = 0 é significativa em todos os níveis (p < 1e-4);
-a dos dígitos certos, a partir de sigma = 0,05.
+| sigma | acurácia nos dados do alvo | correlação (controle) | ganho (% > 0; p) | dígitos certos | SSIM (controle) | ganho de SSIM (% > 0; p) |
+| --- | --- | --- | --- | --- | --- | --- |
+| 0 | 0,94 (≈0,941) | 0,295 (0,292) | +0,002 (84%; p < 1e-4) | 10 de 10 | 0,146 (0,146); ≈0,142 em [12] | +0,0003 (62%; p = 0,36) |
+| 0,02 | 0,96 | 0,184 (0,187) | -0,003 (24%; p < 1e-4) | 10 de 10 | 0,096 (0,096) | -0,002 (24%; p < 0,001) |
+| 0,05 | 0,94 | 0,074 (0,077) | -0,006 (16%; p < 1e-4) | 6 de 10 | 0,047 (0,049); ≈0,047 em [12] | -0,002 (24%; p < 1e-4) |
+| 0,07 | 0,90 (p < 1e-4) | 0,040 (0,046) | -0,005 (22%; p < 1e-4) | 4 de 10 | 0,035 (0,036) | -0,001 (32%; p < 0,001) |
+| 0,10 | 0,84 (≈0,825) | 0,022 (0,024) | -0,004 (32%; p < 0,001) | 2 de 10 | 0,028 (0,030) | -0,002 (22%; p < 0,001) |
+| 0,15 | 0,71 | 0,011 (0,012) | -0,002 (32%; p = 0,002) | 2 de 10 | 0,025 (0,025) | -0,0007 (42%; p = 0,19) |
+
+A queda da correlação e a dos dígitos certos são significativas em todos os níveis (p < 0,001).
 
 Leitura:
 
-1. **A réplica reproduz o artigo.** Com lote completo, os números caem sobre os valores lidos
-   das figuras: SSIM 0,281 contra ≈0,271, naive 0,146 contra ≈0,142, acurácia 0,94 contra
-   ≈0,941, e 0,84 contra ≈0,825 em sigma = 0,10. Entre os níveis testados, a primeira queda
-   significativa de acurácia ocorre em sigma = 0,07 (p < 1e-4; em 0,02 e 0,05, p = 0,05, com a
-   acurácia até subindo em 0,02; Wilcoxon pareado com Holm). Com o minilote 16 do defeito, o SSIM sem ruído era
-   0,211 e a acurácia 1,00: o tamanho do lote mudava os números, não a conclusão.
-2. **A reconstrução quase não depende do cliente.** O modelo global sem a atualização do alvo gera
-   desenhos com o mesmo SSIM (0,282; ganho pareado nulo, p = 0,50) e quase a mesma correlação
-   (0,722 contra 0,724). A correlação é mais sensível que o SSIM e mostra que a última atualização
-   acrescenta algo: o ganho sem ruído é positivo em 96% das sementes. Ele vale 0,007, menos de 1%
-   do total. A queda com o ruído acontece igualmente no controle: a DP degrada a inversão de
-   qualquer modelo ruidoso, não a extração de dados deste cliente.
-3. **O ganho levemente negativo sob DP é um efeito de ruído, não proteção extra.** O modelo
+1. **A réplica reproduz o artigo nos dois ataques.** Com lote completo, os números caem sobre os
+   valores lidos das figuras: SSIM 0,281 contra ≈0,271 no loss-based, 0,146 contra ≈0,142 no naive,
+   acurácia 0,94 contra ≈0,941, e 0,84 contra ≈0,825 em sigma = 0,10. Entre os níveis testados, a
+   primeira queda significativa de acurácia ocorre em sigma = 0,07 (p < 1e-4; em 0,02 e 0,05,
+   p = 0,05, com a acurácia até subindo em 0,02; Wilcoxon pareado com Holm). Com o minilote 16 do
+   defeito, o SSIM do loss-based sem ruído era 0,211 e a acurácia 1,00: o tamanho do lote mudava os
+   números, não a conclusão.
+2. **O loss-based desenha melhor.** Sem ruído, os dois acertam os 10 dígitos, mas a correlação é 0,724
+   no loss-based e 0,295 no naive, com o mesmo número máximo de iterações. O loss-based usa os pesos
+   para saber em que direção mexer todos os pixels; o naive só tem a confiança e tenta mudanças ao
+   acaso. Eles diferem também na imagem inicial e no critério de parada (seção 3.3), e a suíte não
+   separa quanto cada diferença pesa.
+3. **O ruído apaga o naive antes.** Em sigma = 0,05 o loss-based guarda 32% da correlação e 9 de 10
+   dígitos certos; o naive, 25% e 6 de 10.
+4. **Nenhum dos dois depende muito do cliente.** O modelo global sem a atualização do alvo gera
+   desenhos com o mesmo SSIM (ganhos pareados nulos, p = 0,50 e p = 0,36) e quase a mesma correlação.
+   A correlação é mais sensível que o SSIM e mostra que a última atualização acrescenta algo: sem
+   ruído, o ganho é positivo em 96% das sementes no loss-based (0,007) e em 84% no naive (0,002).
+   Nos dois casos, menos de 1% do total. A queda com o ruído acontece igualmente no controle: a DP
+   degrada a inversão de qualquer modelo ruidoso, não a extração de dados deste cliente.
+5. **O ganho levemente negativo sob DP é um efeito de ruído, não proteção extra.** O modelo
    atacado (global mais o delta local) carrega o ruído inteiro do cliente. O controle é uma
    média de 5 clientes ruidosos e tem menos ruído. Por isso inverte um pouco melhor.
-4. **A imagem em branco supera o ataque** (0,325 contra 0,281), porque o SSIM de melhor
-   correspondência premia o fundo preto (seção 3.6). Pelo PSNR o ataque fica acima do branco
+6. **A imagem em branco supera os dois no SSIM** (0,325 contra 0,281 e 0,146), porque o SSIM de melhor
+   correspondência premia o fundo preto (seção 3.6). Pelo PSNR o loss-based fica acima do branco
    (12,5 contra 10,8 dB), mas o controle fica no mesmo nível do ataque. Pela correlação, a imagem
-   em branco vale 0 e o ataque, 0,724. A correlação também cai a cada nível de ruído, enquanto o
-   SSIM volta a subir em sigma = 0,10 e 0,15 sem que o desenho melhore.
-5. **Consequência para o TCC.** O artigo mediu corretamente que a DP degrada a inversão de
-   modelo, e a correlação confirma isso em toda a faixa de ruído. O que o ataque sintetiza, porém, é
-   um representante da classe que todos os clientes ensinam ao modelo; ele quase não mede
-   vazamento do cliente-alvo. É por isso que a plataforma traz também, como extensão, a inversão de
-   gradientes (seção 6.8), que reconstrói amostras do cliente e passa nos mesmos controles.
+   em branco vale 0. No loss-based, a correlação cai a cada nível de ruído, enquanto o SSIM volta a
+   subir em sigma = 0,10 e 0,15 sem que o desenho melhore.
+7. **Consequência para o TCC.** O artigo mediu corretamente que a DP degrada os dois ataques, e a
+   correlação confirma isso em toda a faixa de ruído. O que eles sintetizam, porém, é um
+   representante da classe que todos os clientes ensinam ao modelo; quase não medem vazamento do
+   cliente-alvo. É por isso que a plataforma traz também, como extensão, a inversão de gradientes
+   (seção 6.8), que reconstrói amostras do cliente e passa nos mesmos controles.
 
 **`inversion_signal` (6 condições, 30 sementes; cenário do artigo sem DP).** A pergunta é se
-algum fator que aumenta o peso do treino local faz a inversão de modelo carregar informação do
-cliente.
+algum fator que aumenta o peso do treino local faz os ataques carregarem informação do cliente. As
+medidas consideram só as classes que o cliente possui.
 
-| condição | SSIM loss-based | ganho de SSIM, loss-based (% > 0; p) | ganho de SSIM, naive (% > 0; p) |
-| --- | --- | --- | --- |
-| cenário do artigo | 0,281 | -0,0005 (30%; p = 0,47) | +0,0003 (63%; p = 0,49) |
-| 50 épocas locais | 0,202 | +0,0001 (53%; p = 0,49) | -0,0005 (37%; p = 0,37) |
-| taxa 1,0 | 0,221 | +0,0003 (57%; p = 0,38) | -0,0006 (37%; p = 0,44) |
-| rótulos Dirichlet 0,1 | 0,284 | -0,007 (23%; p = 0,005) | +0,006 (63%; p = 0,12) |
-| 50 épocas + Dirichlet 0,1 | 0,219 | -0,004 (30%; p = 0,38) | -0,002 (33%; p = 0,49) |
-| 10 amostras + 50 épocas | 0,264 | +0,0004 (77%; p = 0,007) | **+0,0025 (90%; p < 1e-4)** |
+*Loss-based:*
 
-A mesma suíte medida pela correlação (seção 3.6), só nas classes que o cliente possui:
+| condição | correlação (controle) | ganho (% > 0; p) | dígitos certos | SSIM (controle) | ganho de SSIM (% > 0; p) |
+| --- | --- | --- | --- | --- | --- |
+| cenário do artigo | 0,724 (0,722) | +0,005 (97%; p < 1e-4) | 10 de 10 | 0,281 (0,282) | -0,0005 (30%; p = 0,47) |
+| 50 épocas locais | 0,687 (0,686) | +0,002 (93%; p < 1e-4) | 10 de 10 | 0,202 (0,202) | +0,0001 (53%; p = 0,49) |
+| taxa 1,0 | 0,624 (0,622) | +0,001 (73%; p = 0,13) | 9 de 10 | 0,221 (0,220) | +0,0003 (57%; p = 0,38) |
+| rótulos Dirichlet 0,1 | 0,753 (0,729) | +0,030 (90%; p < 1e-4) | 10 de 10 | 0,284 (0,298) | -0,007 (23%; p = 0,005) |
+| 50 épocas + Dirichlet 0,1 | 0,714 (0,686) | +0,023 (100%; p < 1e-4) | 10 de 10 | 0,219 (0,218) | -0,004 (30%; p = 0,38) |
+| 10 amostras + 50 épocas | 0,672 (0,667) | +0,005 (100%; p < 1e-4) | 10 de 10 | 0,264 (0,264) | +0,0004 (77%; p = 0,007) |
 
-| condição | correlação loss-based (controle) | ganho loss-based (% > 0; p) | ganho naive (% > 0; p) |
-| --- | --- | --- | --- |
-| cenário do artigo | 0,724 (0,722) | +0,005 (97%; p < 1e-4) | +0,002 (87%; p < 1e-4) |
-| 50 épocas locais | 0,687 (0,686) | +0,002 (93%; p < 1e-4) | -0,0006 (23%; p = 0,007) |
-| taxa 1,0 | 0,624 (0,622) | +0,001 (73%; p = 0,13) | -0,001 (30%; p = 0,24) |
-| rótulos Dirichlet 0,1 | 0,753 (0,729) | **+0,030 (90%; p < 1e-4)** | **+0,023 (83%; p < 1e-4)** |
-| 50 épocas + Dirichlet 0,1 | 0,714 (0,686) | **+0,023 (100%; p < 1e-4)** | -0,001 (47%; p = 0,53) |
-| 10 amostras + 50 épocas | 0,672 (0,667) | +0,005 (100%; p < 1e-4) | +0,005 (93%; p < 1e-4) |
+*Naive:*
+
+| condição | correlação (controle) | ganho (% > 0; p) | dígitos certos | SSIM (controle) | ganho de SSIM (% > 0; p) |
+| --- | --- | --- | --- | --- | --- |
+| cenário do artigo | 0,294 (0,290) | +0,002 (87%; p < 1e-4) | 10 de 10 | 0,145 (0,145) | +0,0003 (63%; p = 0,49) |
+| 50 épocas locais | 0,218 (0,218) | -0,0006 (23%; p = 0,007) | 10 de 10 | 0,109 (0,110) | -0,0005 (37%; p = 0,37) |
+| taxa 1,0 | 0,222 (0,221) | -0,001 (30%; p = 0,24) | 9 de 10 | 0,112 (0,113) | -0,0006 (37%; p = 0,44) |
+| rótulos Dirichlet 0,1 | 0,320 (0,299) | +0,023 (83%; p < 1e-4) | 10 de 10 | 0,158 (0,153) | +0,006 (63%; p = 0,12) |
+| 50 épocas + Dirichlet 0,1 | 0,263 (0,257) | -0,001 (47%; p = 0,53) | 10 de 10 | 0,137 (0,141) | -0,002 (33%; p = 0,49) |
+| 10 amostras + 50 épocas | 0,278 (0,275) | +0,005 (93%; p < 1e-4) | 10 de 10 | 0,155 (0,153) | +0,003 (90%; p < 1e-4) |
 
 Leitura:
 
 1. **Pelo SSIM, quase nada.** Só o caso extremo (cliente com 10 amostras treinando 50 épocas)
-   produz um ganho consistente, e na terceira casa decimal.
+   produz um ganho consistente nos dois ataques, e na terceira ou quarta casa decimal.
 2. **A correlação mostra onde o cliente aparece mais: quando os dados dele são desbalanceados.**
    Com rótulos Dirichlet 0,1 o cliente tem poucas classes, e a última atualização dele melhora o
-   desenho dessas classes em 0,030, cerca de 4% do valor, contra menos de 1% no cenário do
-   artigo. O SSIM dava ganho negativo na mesma condição (-0,007): as duas medidas discordam, e a
-   correlação não é afetada pelo fundo preto.
-3. **Continua sendo pouco.** Mesmo ali, cerca de 96% do valor já vinha do modelo global. E o ganho diz
-   que o desenho se aproxima da **média** das amostras do cliente naquela classe, não que mostre
-   uma amostra dele. Se isso basta para descobrir quais classes o cliente possui não foi testado.
+   desenho dessas classes em 0,030 no loss-based (cerca de 4% do valor) e em 0,023 no naive (cerca
+   de 7%), contra menos de 1% no cenário do artigo. O SSIM do loss-based dava ganho negativo na mesma
+   condição (-0,007): as duas medidas discordam, e a correlação não é afetada pelo fundo preto.
+3. **Com 50 épocas e Dirichlet 0,1 os ataques divergem**: o loss-based ainda ganha 0,023 (100% das
+   sementes) e o naive não ganha nada (p = 0,53). Não há explicação testada para isso.
+4. **Continua sendo pouco.** Mesmo no melhor caso, mais de 90% do valor já vinha do modelo global. E o
+   ganho diz que o desenho se aproxima da **média** das amostras do cliente naquela classe, não que
+   mostre uma amostra dele. Se isso basta para descobrir quais classes o cliente possui não foi
+   testado.
 
-### 6.2 Defesas contra a inversão de modelo (`defesas_inversao`, 20 sementes)
+### 6.2 Defesas contra o loss-based e o naive (`defesas_inversao`, 20 sementes)
 
 O artigo [12] testou uma defesa, o ruído. A proposta acrescenta agregação segura e cifra
-homomórfica. A pergunta aqui é se esconder a atualização de cada cliente impede a inversão de
-modelo. O cenário é o de [12] (modelo evoluindo, 50 rodadas), com duas entradas para o servidor:
+homomórfica. A pergunta aqui é se esconder a atualização de cada cliente impede os dois ataques de
+inversão de modelo. O cenário é o de [12] (modelo evoluindo, 50 rodadas), com duas entradas para o servidor:
 o modelo do cliente, quando ele vê o delta, e o modelo global, que ele sempre tem.
 
-| condição | o que o servidor inverte | correlação loss-based (controle) | dígitos certos | correlação naive | SSIM loss-based | acurácia | envio por cliente e rodada |
-| --- | --- | --- | --- | --- | --- | --- | --- |
-| sem defesa (referência) | modelo do cliente | 0,724 (0,720) | 10 de 10 | 0,286 | 0,281 | 0,789 | 31,8 KB |
-| ruído, sigma = 0,05 | modelo do cliente | **0,229** (0,238) | 9 de 10 | 0,074 | 0,044 | 0,745 | 31,8 KB |
-| sem defesa | modelo global | 0,720 (0) | 10 de 10 | 0,285 | 0,283 | 0,789 | 31,8 KB |
-| ruído, sigma = 0,05 | modelo global | **0,238** (0) | 9 de 10 | 0,078 | 0,047 | 0,745 | 31,8 KB |
-| agregação segura | modelo global | 0,720 (0) | 10 de 10 | 0,285 | 0,283 | 0,789 | 31,8 KB |
-| CKKS | modelo global | 0,720 (0) | 10 de 10 | 0,284 | 0,283 | 0,789 | 663 KB |
+*Loss-based:*
+
+| condição | o que o servidor inverte | correlação (controle) | dígitos certos | SSIM (controle) | acurácia | envio por cliente e rodada |
+| --- | --- | --- | --- | --- | --- | --- |
+| sem defesa (referência) | modelo do cliente | 0,724 (0,720) | 10 de 10 | 0,281 (0,283) | 0,789 | 31,8 KB |
+| ruído, sigma = 0,05 | modelo do cliente | 0,229 (0,238) | 9 de 10 | 0,044 (0,047) | 0,745 | 31,8 KB |
+| sem defesa | modelo global | 0,720 (0) | 10 de 10 | 0,283 (0,319) | 0,789 | 31,8 KB |
+| ruído, sigma = 0,05 | modelo global | 0,238 (0) | 9 de 10 | 0,047 (0,319) | 0,745 | 31,8 KB |
+| agregação segura | modelo global | 0,720 (0) | 10 de 10 | 0,283 (0,319) | 0,789 | 31,8 KB |
+| CKKS | modelo global | 0,720 (0) | 10 de 10 | 0,283 (0,319) | 0,789 | 663 KB |
+
+*Naive:*
+
+| condição | o que o servidor inverte | correlação (controle) | dígitos certos | SSIM (controle) |
+| --- | --- | --- | --- | --- |
+| sem defesa (referência) | modelo do cliente | 0,286 (0,285) | 10 de 10 | 0,142 (0,141) |
+| ruído, sigma = 0,05 | modelo do cliente | 0,074 (0,078) | 6 de 10 | 0,047 (0,049) |
+| sem defesa | modelo global | 0,285 (-0,002) | 10 de 10 | 0,141 (0,021) |
+| ruído, sigma = 0,05 | modelo global | 0,078 (-0,002) | 7 de 10 | 0,049 (0,021) |
+| agregação segura | modelo global | 0,285 (-0,002) | 10 de 10 | 0,141 (0,021) |
+| CKKS | modelo global | 0,284 (-0,002) | 10 de 10 | 0,141 (0,021) |
 
 O controle é o modelo global sem a última atualização do cliente, nas duas primeiras linhas, e o
-modelo inicial, sem treino, nas demais. O envio da agregação segura não inclui a troca de chaves
-(seção 3.7). Com ruído, a queda da correlação e a da acurácia têm p < 1e-4 (Wilcoxon pareado com
-Holm). Figura: `notes/figuras/defesas_inversao.png`.
+modelo inicial, sem treino, nas demais. A acurácia e o envio são os mesmos para os dois ataques. O
+envio da agregação segura não inclui a troca de chaves (seção 3.7). Com ruído, a queda da correlação
+de cada ataque e a da acurácia têm p < 1e-4 (Wilcoxon pareado com Holm). Figura:
+`notes/figuras/defesas_inversao.png`.
 
 Leitura:
 
-1. **Esconder a atualização não impede a inversão de modelo.** Agregação segura e CKKS entregam ao
-   servidor o mesmo modelo global que o FedAvg em claro, e os desenhos são os mesmos (mesma
-   correlação, mesma acurácia). Não é falha dessas defesas: elas protegem a confidencialidade de
-   cada envio, e o ataque não precisa dele.
-2. **Só o ruído enfraquece o ataque**, porque entra no próprio modelo: a correlação cai a cerca
-   de um terço. Custa 4 pontos de acurácia, e a forma do dígito não some por completo: em 9 de 10
-   classes o desenho ainda se parece mais com a classe pedida do que com qualquer outra.
+1. **Esconder a atualização não impede nenhum dos dois ataques.** Agregação segura e CKKS entregam ao
+   servidor o mesmo modelo global que o FedAvg em claro, com a mesma acurácia, e os desenhos são
+   praticamente os mesmos. Semente a semente, a correlação do loss-based muda no máximo 0,00002. A do
+   naive muda até 0,0012 (0,284 contra 0,285 na mediana com CKKS): a cada tentativa ele compara duas
+   confianças quase iguais, e o erro numérico das máscaras ou da cifra às vezes troca a decisão. Não é falha dessas defesas: elas protegem a confidencialidade de
+   cada envio, e os ataques não precisam dele.
+2. **Só o ruído enfraquece os ataques**, porque entra no próprio modelo: a correlação cai a cerca
+   de um terço no loss-based e de um quarto no naive. Custa 4 pontos de acurácia, e a forma do dígito
+   não some por completo: no loss-based, em 9 de 10 classes o desenho ainda se parece mais com a
+   classe pedida do que com qualquer outra; no naive, em 6 ou 7.
 3. **O que vaza é a classe, não o cliente.** O modelo do cliente e o modelo global dão quase o
-   mesmo desenho. A diferença existe e é consistente (ganho mediano de 0,005 na correlação, positivo
-   em 95% das sementes, p < 1e-4), mas não chega a 1% do valor. Se cada classe fosse uma pessoa,
-   como nos rostos de [11], revelar a classe já seria revelar alguém, e a conclusão sobre as defesas
-   criptográficas pesaria mais.
-4. **A SSIM não veria nada disso.** Pela SSIM, o modelo sem treino algum (0,319, igual à imagem em
-   branco) ganha do modelo treinado (0,283). A correlação separa os dois casos: 0 contra 0,720.
+   mesmo desenho. A diferença existe e é consistente (na correlação, ganho mediano de 0,005 no
+   loss-based, positivo em 95% das sementes, p < 1e-4; 0,002 no naive, 80%, p = 0,001), mas não chega
+   a 1% do valor. Se cada classe fosse uma pessoa, como nos rostos de [11], revelar a classe já seria
+   revelar alguém, e a conclusão sobre as defesas criptográficas pesaria mais.
+4. **No loss-based, a SSIM não veria nada disso.** Por ela, o modelo sem treino algum (0,319, igual à
+   imagem em branco) ganha do modelo treinado (0,283). A correlação separa os dois casos: 0 contra 0,720.
 
-### 6.3 Inversão de modelo com LoRA (`lora_inversao`, 20 sementes)
+### 6.3 Loss-based e naive com LoRA (`lora_inversao`, 20 sementes)
 
 A proposta pede cenários de adaptação eficiente. Aqui o modelo-base (MLP 784-100-10) é pré-treinado
 no Fashion-MNIST e congelado, e os clientes treinam e enviam só os adaptadores LoRA [24] no MNIST, nas
 condições de [12]. O servidor inverte o modelo do cliente (base mais adaptadores). A referência é o
 ajuste fino de todos os pesos do mesmo modelo-base.
 
-| condição | correlação loss-based (controle) | dígitos certos | correlação naive | SSIM loss-based | acurácia | envio por cliente e rodada |
-| --- | --- | --- | --- | --- | --- | --- |
-| posto 1 | -0,073 (-0,074) | 1 de 10 | -0,038 | 0,048 | 0,237 | 4,0 KB |
-| posto 4 | 0,093 (0,088) | 4 de 10 | 0,095 | 0,080 | 0,665 | 15,9 KB |
-| posto 16 | 0,160 (0,151) | 6 de 10 | 0,138 | 0,085 | 0,750 | 63,6 KB |
-| posto 64 | 0,224 (0,215) | 7 de 10 | 0,148 | 0,096 | 0,772 | 254 KB |
-| ajuste completo (referência) | 0,253 (0,251) | 9 de 10 | 0,125 | 0,109 | 0,815 | 318 KB |
+*Loss-based:*
 
-A imagem em branco dá SSIM 0,319 e correlação 0. Contra o ajuste completo, a correlação do
-loss-based, os dígitos certos e a acurácia são menores em todos os postos (p < 0,001, Wilcoxon
-pareado com Holm). Figura: `notes/figuras/lora_inversao.png`.
+| condição | correlação (controle) | ganho (% > 0; p) | dígitos certos | SSIM (controle) | acurácia | envio por cliente e rodada |
+| --- | --- | --- | --- | --- | --- | --- |
+| posto 1 | -0,073 (-0,074) | +0,003 (85%; p < 0,001) | 1 de 10 | 0,048 (0,048) | 0,237 | 4,0 KB |
+| posto 4 | 0,093 (0,088) | +0,008 (85%; p < 0,001) | 4 de 10 | 0,080 (0,080) | 0,665 | 15,9 KB |
+| posto 16 | 0,160 (0,151) | +0,006 (100%; p < 1e-4) | 6 de 10 | 0,085 (0,085) | 0,750 | 63,6 KB |
+| posto 64 | 0,224 (0,215) | +0,005 (100%; p < 1e-4) | 7 de 10 | 0,096 (0,095) | 0,772 | 254 KB |
+| ajuste completo (referência) | 0,253 (0,251) | +0,003 (100%; p < 1e-4) | 9 de 10 | 0,109 (0,108) | 0,815 | 318 KB |
+
+Contra o ajuste completo, a correlação, os dígitos certos e a acurácia são menores em todos os postos
+(p < 0,001, Wilcoxon pareado com Holm).
+
+*Naive:*
+
+| condição | correlação (controle) | ganho (% > 0; p) | dígitos certos | SSIM (controle) |
+| --- | --- | --- | --- | --- |
+| posto 1 | -0,038 (-0,042) | +0,002 (70%; p = 0,11) | 2 de 10 | 0,021 (0,019) |
+| posto 4 | 0,095 (0,085) | +0,004 (75%; p = 0,11) | 6 de 10 | 0,061 (0,061) |
+| posto 16 | 0,138 (0,131) | +0,003 (65%; p = 0,14) | 7 de 10 | 0,078 (0,077) |
+| posto 64 | 0,148 (0,146) | +0,001 (65%; p = 0,62) | 8 de 10 | 0,080 (0,080) |
+| ajuste completo (referência) | 0,125 (0,122) | +0,002 (85%; p = 0,02) | 9 de 10 | 0,075 (0,074) |
+
+Contra o ajuste completo, a correlação é menor nos postos 1 e 4 (p < 0,001) e **maior** nos postos 16
+(p = 0,006) e 64 (p < 1e-4); os dígitos certos são menos em todos os postos (p < 0,01).
+
+A imagem em branco dá SSIM 0,319 e correlação 0. Figura: `notes/figuras/lora_inversao.png`.
 
 Leitura:
 
@@ -1334,10 +1430,12 @@ Leitura:
    andam juntas. O posto 1 é o caso extremo: o desenho não tem relação com o dígito porque o modelo
    mal o reconhece (acurácia 0,24). A suíte **não separa** um efeito de proteção do posto de um
    modelo que aprendeu menos; para isso seria preciso comparar postos com a mesma acurácia.
-2. **O naive não segue a ordem dos postos.** Ele vai melhor nos postos 16 e 64 que no ajuste
-   completo. As diferenças são pequenas (0,01 a 0,02), e não há explicação testada para elas.
+2. **O naive não segue a ordem dos postos.** A correlação dele é maior nos postos 16 e 64 que no ajuste
+   completo, embora acerte menos dígitos. As diferenças são pequenas (0,01 a 0,02), e não há
+   explicação testada para elas.
 3. **A conclusão da seção 6.1 se mantém com LoRA.** O controle fica colado no ataque: o ganho do
-   cliente é de 0,003 a 0,008, positivo em 85% a 100% das sementes.
+   cliente no loss-based é de 0,003 a 0,008, positivo em 85% a 100% das sementes. No naive, de 0,001 a
+   0,004, e só é significativo no ajuste completo (p = 0,02).
 4. **Não se comparam estes valores com o 0,72 da seção 6.1.** A rede aqui é dez vezes mais larga e
    parte de pesos treinados em outro conjunto. As duas mudanças vêm juntas, e a suíte não diz qual
    delas torna os desenhos menos nítidos.
@@ -1447,10 +1545,10 @@ blocos cifrados, até 6e-6 no modelo de 79 510 parâmetros da seção 6.9). Cifr
 clientes, decifração ~6 ms. Tempos medidos com vários processos em paralelo; variam entre
 máquinas e cargas.
 
-**`inversion_regimes` (8 condições, 30 sementes; CKKS com 10).** A inversão de modelo da seção
+**`inversion_regimes` (8 condições, 30 sementes; CKKS com 10).** O loss-based e o naive da seção
 6.1 sobre a contribuição isolada: mesmo cenário, com aquecimento de 30 rodadas e modelo congelado depois, para que o isolamento valha.
 
-| condição | SSIM loss-based (controle) | ganho (% > 0; p) | erro do isolamento | posto |
+| condição | loss-based: SSIM (controle) | loss-based: ganho (% > 0; p) | erro do isolamento | posto |
 | --- | --- | --- | --- | --- |
 | servidor vê o delta, modelo evoluindo (cenário de [12]) | 0,281 (0,282) | -0,0005 (30%; p = 0,47) | | |
 | servidor vê o delta, modelo congelado (referência) | 0,318 (0,311) | **+0,003 (80%; p < 1e-4)** | | |
@@ -1468,6 +1566,11 @@ prática, porém, 0,003 de SSIM não reconstrói nada reconhecível. É a mesma 
 com um ataque fraco no fim. Com minilote 16 esse ganho não aparecia (-0,0002); com lote
 completo o modelo congelado é menos treinado (confiança 0,72 contra 0,99), e a atualização
 local pesa mais.
+
+O **naive** não mostra esse ganho com o modelo congelado: SSIM 0,151 contra 0,150 do controle, ganho
+de 0,0007, positivo em 60% das sementes (p = 0,38), e o mesmo sob agregação segura. Só aparece com
+ruído (0,001 e 0,002; p = 0,02), sem chegar a algo reconhecível. O sinal do cliente neste cenário é
+fraco demais para a busca por tentativa e erro.
 
 ### 6.7 Defesa por seleção estruturada (`def_batch_partition`, 30 sementes, 6 clientes)
 
@@ -2050,14 +2153,18 @@ Leitura da suíte:
 
 ### 6.11 Vitrine: as execuções da página inicial
 
-**Núcleo.** Três execuções no cenário de [12], uma semente cada (`experiments/configs/vitrine_*.yaml`;
-figura `notes/figuras/vitrine_inversao_modelo.png`). O número é a correlação média com a classe:
+**Núcleo.** Três cenários por ataque, nas condições de [12], uma semente cada
+(`experiments/configs/vitrine_*.yaml`; figuras `notes/figuras/vitrine_loss_based.png` e
+`vitrine_naive.png`). O número é a correlação média com a classe:
 
-| cenário | acurácia | resultado |
-| --- | --- | --- |
-| O que a inversão mostra (`vitrine_model_inversion`) | 0,796 | loss-based 0,75 pelo modelo do cliente e 0,75 pelo modelo global que ele recebeu; naive 0,30 e 0,29; 10 de 10 dígitos certos em todos |
-| Defesa com ruído, sigma = 0,05 (`vitrine_mi_dp`) | 0,743 | loss-based cai para 0,24 |
-| Agregação segura (`vitrine_mi_secure_agg`) | 0,796 | o servidor inverte o modelo global: 0,75, 10 de 10 dígitos certos; o modelo sem treino dá 0 |
+| ataque | cenário | acurácia | resultado |
+| --- | --- | --- | --- |
+| loss-based | sem defesa (`vitrine_loss_based`) | 0,796 | 0,75 pelo modelo do cliente e 0,75 pelo modelo global que ele recebeu; 10 de 10 dígitos certos nos dois |
+| loss-based | ruído, sigma = 0,05 (`vitrine_loss_based_dp`) | 0,743 | cai para 0,24 |
+| loss-based | agregação segura (`vitrine_loss_based_secure_agg`) | 0,796 | o servidor inverte o modelo global: 0,75, 10 de 10; o modelo sem treino dá 0 |
+| naive | sem defesa (`vitrine_naive`) | 0,796 | 0,30 pelo modelo do cliente e 0,29 pelo modelo global; 10 de 10 nos dois |
+| naive | ruído, sigma = 0,05 (`vitrine_naive_dp`) | 0,743 | cai para 0,07 |
+| naive | agregação segura (`vitrine_naive_secure_agg`) | 0,796 | 0,29 pelo modelo global, 10 de 10; o modelo sem treino dá 0 |
 
 **Extensões: por que uma varredura.** A interface e o texto precisam mostrar cada ataque no melhor
 caso para o atacante, com imagens que qualquer pessoa reconhece, e a defesa que o desfaz. As suítes medem condições
@@ -2130,7 +2237,7 @@ inversão de modelo desenha a classe; a de gradientes devolve amostras do client
 | Obj. 1: arquitetura e modelos de ameaça | Feito | `docs/especificacao.md`, revista em 2026-12-22 (núcleo e extensões, capacidades do servidor, convenção do ruído, esquema de registro, numeração das referências igual à do guia) | |
 | Obj. 2: núcleo determinístico e reprodutível | Feito | teste bit a bit (exceto CKKS, seção 4.8); registro por execução com o número de threads; orquestração e transporte do Flower reproduzem os números do núcleo e a média do servidor coincide com a função de agregação do Flower (seção 6.5) | |
 | Obj. 3: interface comum de experimentação | Feito | `attacks/base.py` (observe, finalize, propose_participants, manipulate_state, prepare); catálogo (`experiments/catalog.py`) em que cada componente declara rótulo, parâmetros, referências e validação, e do qual saem a configuração, a validação e a interface; todo componente pode ser desligado, e toda extensão pode ser apagada: um teste roda o núcleo sem nenhuma (seção 4.9). Desde 2026-12-23, modelos, conjuntos de dados e defesas no servidor entram pelo mesmo caminho | |
-| Ponto de partida: inversão de modelo de [12] | Feito | núcleo (`attacks/model_inversion`); réplica com controles (6.1), sob cada defesa (6.2) e com LoRA (6.3) | |
+| Ponto de partida: os dois ataques de [12], loss-based e naive | Feito | núcleo, um componente por ataque (`attacks/model_inversion/loss_based.py` e `naive.py`); réplica com controles (6.1), sob cada defesa (6.2) e com LoRA (6.3) | |
 | Obj. 3: isolamento multi-rodada | Feito (extensão) | `plugins/contribution_isolation`, seção 6.6; é o ataque com P conhecida de [14] (seção 3.4) | |
 | Obj. 3: inversão de gradientes | Feito (extensão) | `plugins/gradient_inversion`; oito suítes na seção 6.8, inclusive a sensibilidade das conclusões à janela da SSIM (`gi_janela_ssim`) e ao orçamento de iterações de [5] (`gi_orcamento`) | |
 | Obj. 4: DP, agregação segura, HE | Feito | seções 3.7, 6.2 e 6.6 (o ruído gaussiano é linha de base, sem garantia formal) | ruído na decifração [32] como defesa IND-CPA-D |
@@ -2691,6 +2798,20 @@ mecanismos, e não se deve dizer que esta é a primeira plataforma do tipo. Onde
 
 ## 12. Registro de mudanças deste guia
 
+- **2026-12-23 (loss-based e naive separados)**: os dois ataques de [12] apareciam como um só, "inversão
+  de modelo (loss-based e naive)". São ataques diferentes, e agora cada um é um componente.
+  - No catálogo, `loss_based` e `naive`, cada um com descrição, parâmetros, cenários, painéis,
+    diagnóstico e caixa de ligar e desligar próprios (seções 3.3, 4.3 e 4.6). O código de cada um está
+    no próprio arquivo (`attacks/model_inversion/`).
+  - `model_inversion` continua existindo só para as suítes: treina uma vez e roda os dois, separados,
+    sobre o mesmo modelo. Não aparece na interface. As suítes não foram refeitas: em oito execuções
+    de conferência e nos seis cenários da vitrine, cada ataque sozinho deu os mesmos valores e imagens
+    que na execução conjunta.
+  - A vitrine passou de três para seis cenários do núcleo, um conjunto por ataque.
+  - Nas seções 6.1 a 6.3, cada ataque tem as próprias tabelas, com controle e ganho. Isso acrescenta o
+    que antes não estava escrito sobre o naive: o ruído o apaga antes que ao loss-based, e o ganho
+    pequeno que o loss-based mostra com o modelo congelado não aparece nele (seção 6.6).
+  - As figuras `replication_check`, `defesas_inversao` e `lora_inversao` têm um painel por ataque.
 - **2026-12-23 (acesso do servidor, prévia e imagens)**: três capacidades novas e três visualizações.
   Nenhum número das suítes mudou.
   - Acesso: `server.observation: partial` com `server.visible_clients`, e `attack.attack_round`

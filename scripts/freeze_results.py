@@ -91,8 +91,9 @@ def freeze_vitrine(results: Path = ROOT / "results", dest: Path = VITRINE_DEST) 
 
     latest: dict[str, Path] = {}
     for run in sorted(results.glob("*__vitrine_*__seed*")):
-        if (run / "summary.json").exists():
-            latest[run.name.split("__")[1]] = run  # ordem crescente: fica a mais recente
+        name = run.name.split("__")[1]
+        if (run / "summary.json").exists() and name in catalog.config_files():  # cenário retirado não volta
+            latest[name] = run  # ordem crescente: fica a mais recente
     if not latest:
         raise SystemExit(f"nenhuma execução vitrine_* em {results}; a cópia congelada foi mantida")
     if dest.exists():

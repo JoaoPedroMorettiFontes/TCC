@@ -1,4 +1,4 @@
-# Inversão de modelo (loss-based e naive) sobre o cliente-alvo, regime individual:
+# Ataque loss-based sobre o cliente-alvo, regime individual (para o naive: attack.name: naive):
 # FedAvg clássico (servidor vê cada delta). Mesmos clientes, amostras, épocas e taxa do artigo
 # SBSeg 2025 (5 clientes x 50 amostras, 5 épocas locais, lr 0.1, 50 rodadas, modelo global
 # evoluindo), mas com minilote 16 e a inicialização padrão do PyTorch. A réplica fiel do
@@ -45,7 +45,6 @@ defense:
   name: none
 
 attack:
-  name: model_inversion
+  name: loss_based
   target_client: 0
   regime: auto
-  methods: [loss, naive]

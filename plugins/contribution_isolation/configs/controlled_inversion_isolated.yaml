@@ -1,4 +1,4 @@
-# Inversão de modelo sobre a contribuição recuperada pelo isolamento multi-rodada
+# Ataque loss-based sobre a contribuição recuperada pelo isolamento multi-rodada
 # (agregação segura; modelo global fixo; servidor ativo com agenda de pares).
 experiment:
   name: controlled_inversion_isolated
@@ -42,7 +42,6 @@ defense:
   name: secure_agg
 
 attack:
-  name: model_inversion
+  name: loss_based
   target_client: 0
   regime: auto
-  methods: [loss, naive]

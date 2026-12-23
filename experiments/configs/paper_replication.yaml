@@ -3,7 +3,9 @@
 # com inicialização N(0, 0.01), treino local = 5 passos de gradiente em lote completo
 # (batch_size = 50 = amostras do cliente), lr 0.1, 50 rodadas, média simples dos pesos,
 # DP local com ruído gaussiano absoluto sobre os pesos, ataques loss-based e naive sobre
-# o cliente-alvo no regime individual. Diferenças conhecidas: PyTorch float32 (original
+# o cliente-alvo no regime individual. É a base das suítes: `model_inversion` roda os dois ataques,
+# separados, sobre o mesmo modelo treinado. Para um ataque só, use vitrine_loss_based ou
+# vitrine_naive (mesmas condições, sem ruído). Diferenças conhecidas: PyTorch float32 (original
 # NumPy float64) e geradores aleatórios distintos (replicação estatística, não bit a bit).
 experiment:
   name: paper_replication

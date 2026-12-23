@@ -71,7 +71,7 @@ class Round:
 
 
 def hides_individual(cfg: dict) -> bool:
-    comp = catalog.defenses(True).get((cfg.get("defense") or {}).get("name", "none"))
+    comp = catalog.find("defense", (cfg.get("defense") or {}).get("name", "none"))
     return bool(comp is not None and comp.hides_individual)
 
 
@@ -166,7 +166,7 @@ def access_text(cfg: dict, rounds: list[Round] | None = None, sizes: np.ndarray 
     if server.get("model_manipulation"):
         can.append("envia aos clientes um modelo adulterado")
     out = {"vê": sees, "pode": can, "alvo": ""}
-    comp = catalog.attacks(True).get(attack.get("name", "none"))
+    comp = catalog.find("attack", attack.get("name", "none"))
     if comp is None or not comp.uses_target:
         return out
     target = int(attack.get("target_client") or 0)
@@ -246,8 +246,8 @@ def scene_svg(cfg: dict, rnd: Round) -> str:
     """A rodada desenhada: clientes à esquerda, o caminho do envio e o que chega ao servidor."""
     n = int(cfg["data"]["num_clients"])
     server, attack = cfg.get("server") or {}, cfg.get("attack") or {}
-    comp = catalog.attacks(True).get(attack.get("name", "none"))
-    dcomp = catalog.defenses(True).get((cfg.get("defense") or {}).get("name", "none"))
+    comp = catalog.find("attack", attack.get("name", "none"))
+    dcomp = catalog.find("defense", (cfg.get("defense") or {}).get("name", "none"))
     target = int(attack.get("target_client") or 0) if comp is not None and comp.uses_target else None
     shown = list(range(min(n, MAX_CLIENTS)))
     if target is not None and target < n and target not in shown:

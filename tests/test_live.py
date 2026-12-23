@@ -88,7 +88,7 @@ def test_cnn_model_and_parameter_count_match_summary():
 def test_interface_lists_come_from_the_catalog():
     assert svc.attack_names() == ["none", *catalog.attacks()]
     assert svc.defense_names() == ["none", *catalog.defenses()]
-    assert next(iter(catalog.attacks())) == "model_inversion"  # o núcleo vem primeiro
+    assert list(catalog.attacks())[:2] == ["loss_based", "naive"]  # o núcleo vem primeiro
     assert {"dp_local", "secure_agg", "he_ckks"} <= set(catalog.defenses())
     assert list(MODELS) == [n for n, c in catalog.models().items() if c.is_core]
     assert list(DATASETS) == [n for n, c in catalog.datasets().items() if c.is_core]
@@ -114,7 +114,7 @@ def test_model_inversion_live(tmp_path):
     run_with_live(cfg, tmp_path / "events.jsonl")
     state = live.load_state(tmp_path)
     keys = set(state["inversion"])
-    assert {("alvo", 0, "loss"), ("alvo", 1, "loss"), ("controle", 0, "loss")} <= keys
+    assert {("alvo", 0, "loss"), ("alvo", 1, "loss"), ("controle", 0, "loss"), ("alvo", 0, "naive")} <= keys
     assert state["inversion"][("alvo", 0, "loss")]["last"]["it"] == 20
 
 

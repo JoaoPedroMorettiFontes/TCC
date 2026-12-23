@@ -43,8 +43,12 @@ data/                    MNIST, Fashion-MNIST, KMNIST; partições IID e Dirichl
 attacks/                 núcleo
   base.py                interface Attack
   common.py              UpdateCollector: delta de um cliente, visto em claro ou isolado
-  catalogo.py            registro da inversão de modelo no catálogo
-  model_inversion/       inversão de modelo (loss-based e naive), métricas, controles e painéis
+  catalogo.py            registro dos dois ataques no catálogo
+  model_inversion/       os dois ataques de inversão de modelo de [12]
+    loss_based.py, naive.py  um ataque em cada arquivo
+    base.py, metrics.py      o que têm em comum: modelo invertido, controles e métricas
+    paired.py                os dois, separados, sobre o mesmo modelo treinado (usado nas suítes)
+    interface.py, analysis.py  painéis e figuras, um conjunto por ataque
 defenses/                núcleo
   dp/local_dp.py         ruído gaussiano local sobre o vetor de atualização (linha de base de DP)
   secure_agg/masking.py  simulação da agregação segura (máscaras aditivas pareadas) [15]
@@ -265,19 +269,28 @@ CKKS de chave única ou de limiar com decifração do agregado de cada subconjun
 
 ## 6. Ataques
 
-A inversão de modelo (6.1) é o ataque do núcleo. Os demais são extensões: o isolamento (6.2) e a
+Os dois ataques de inversão de modelo, *loss-based* e *naive* (6.1), são os do núcleo. Os demais são extensões: o isolamento (6.2) e a
 inversão de gradientes (6.3), nomeados no objetivo 3 da proposta, e a inferência de
 pertencimento (6.4), acréscimo. Nenhum ataque é proposto aqui; todos vêm da literatura citada.
 
-### 6.1 Inversão de modelo (`attacks/model_inversion`, núcleo)
+### 6.1 Loss-based e naive (`attacks/model_inversion`, núcleo)
 
 Porte para PyTorch dos dois ataques avaliados em [12], conferidos contra o código original
-(MIT), que seguem a ideia de Fredrikson et al. [11]. Ambos reconstroem uma imagem da
-classe-alvo a partir dos pesos: *loss-based* (descida de gradiente na entropia cruzada da
-classe-alvo, imagem inicial nula, 3000 iterações, taxa 0,01, corte em [0, 1]) e *naive*
-(escalada por perturbação localizada, aceita se a confiança da classe-alvo não diminui).
-Observação de fidelidade: o código original declara `momentum=0.9` mas não o aplica; o padrão
-aqui é `momentum=0.0`, com o parâmetro exposto.
+(MIT), que seguem a ideia de Fredrikson et al. [11]. São ataques diferentes, e cada um é um
+componente do catálogo, com nome, parâmetros, cenários e painéis próprios:
+
+| | `loss_based` | `naive` |
+| --- | --- | --- |
+| Acesso que usa | os pesos (gradiente em relação aos pixels) | só a confiança da classe-alvo |
+| Imagem inicial | nula | 50 pixels sorteados entre 0,5 e 1 |
+| Passo | descida de gradiente na entropia cruzada, taxa 0,01, corte em [0, 1] | soma ruído normal (desvio 0,02) a 30 pixels sorteados; aceita se a confiança não diminui |
+| Parada | 3000 iterações | confiança de 0,999 ou 3000 iterações |
+
+O que os dois têm em comum (modelo invertido, controles e métricas, abaixo) fica em `base.py`. As
+suítes usam `model_inversion`, que treina uma vez e roda os dois, separados, sobre o mesmo modelo;
+não aparece na interface, e um teste confere que dá os mesmos números de cada um sozinho.
+Observação de fidelidade: o código original do loss-based declara `momentum=0.9` mas não o aplica; o
+padrão aqui é `momentum=0.0`, com o parâmetro exposto.
 
 O que é invertido (`attack.regime`):
 

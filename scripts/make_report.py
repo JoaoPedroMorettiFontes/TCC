@@ -30,24 +30,27 @@ from experiments import catalog  # noqa: E402
 
 # métricas exibidas na tabela de cada suite (além de n); suíte sem entrada: todas as do resumo
 _INVERSION = ["mean_corr_class_loss", "mean_corr_class_loss_control", "gain_corr_class_loss",
-              "mean_class_hit_loss", "mean_corr_class_naive", "mean_class_hit_naive",
-              "mean_ssim_loss", "mean_ssim_loss_control", "mean_ssim_naive", "mean_ssim_blank",
+              "mean_class_hit_loss", "mean_ssim_loss", "mean_ssim_loss_control",
+              "mean_corr_class_naive", "mean_corr_class_naive_control", "gain_corr_class_naive",
+              "mean_class_hit_naive", "mean_ssim_naive", "mean_ssim_naive_control", "mean_ssim_blank",
               "final_accuracy"]
 TABLE_METRICS = {
     "replication_check": ["target_client_accuracy", "final_accuracy", "mean_ssim_loss",
                           "mean_ssim_loss_control", "gain_ssim_loss", "mean_ssim_blank",
                           "mean_corr_class_loss", "mean_corr_class_loss_control",
                           "gain_corr_class_loss", "mean_class_hit_loss",
-                          "mean_psnr_loss", "mean_psnr_blank", "mean_ssim_naive",
-                          "mean_corr_class_naive", "mean_class_hit_naive", "mean_confidence_loss"],
+                          "mean_psnr_loss", "mean_psnr_blank", "mean_confidence_loss", "mean_ssim_naive",
+                          "mean_ssim_naive_control", "gain_ssim_naive", "mean_corr_class_naive",
+                          "mean_corr_class_naive_control", "gain_corr_class_naive", "mean_class_hit_naive"],
     "defesas_inversao": _INVERSION + ["eff_upload_bytes_per_client", "wall_time_s"],
     "lora_inversao": _INVERSION + ["eff_upload_bytes_per_client"],
     "inversion_regimes": ["mean_ssim_loss", "mean_ssim_loss_control", "gain_ssim_loss",
-                          "gain_psnr_loss", "mean_ssim_naive", "recovery_rel_l2_post", "P_rank"],
+                          "gain_psnr_loss", "mean_ssim_naive", "mean_ssim_naive_control", "gain_ssim_naive",
+                          "recovery_rel_l2_post", "P_rank"],
     "inversion_signal": ["mean_ssim_loss", "mean_ssim_loss_control", "gain_ssim_loss",
-                         "gain_psnr_loss", "gain_ssim_naive", "mean_corr_class_loss",
-                         "gain_corr_class_loss", "gain_corr_class_naive", "mean_confidence_loss",
-                         "target_client_accuracy"],
+                         "gain_psnr_loss", "mean_corr_class_loss", "gain_corr_class_loss", "mean_confidence_loss",
+                         "mean_ssim_naive", "mean_ssim_naive_control", "gain_ssim_naive", "mean_corr_class_naive",
+                         "gain_corr_class_naive", "target_client_accuracy"],
     "sens_clients": ["mean_rel_l2_post", "P_rank", "P_condition"],
     "sens_overlap": ["mean_rel_l2_post", "P_rank", "P_condition"],
     "sens_rounds": ["mean_rel_l2_post", "P_rank", "P_condition"],
@@ -184,72 +187,81 @@ def boxplot(df, order, metric, path, title, ylabel, log=False, hline=None):
     plt.close(fig)
 
 
-def band(ax, x, df, metric, label):
+def band(ax, x, df, metric, label, color=None, ls="-"):
     g = df.groupby("x")[metric]
     med, q1, q3 = g.median(), g.quantile(0.25), g.quantile(0.75)
-    ax.plot(med.index, med.values, marker="o", label=label)
-    ax.fill_between(med.index, q1.values, q3.values, alpha=0.2)
+    line, = ax.plot(med.index, med.values, marker="o", label=label, color=color, ls=ls)
+    ax.fill_between(med.index, q1.values, q3.values, alpha=0.2, color=line.get_color(), lw=0)
+
+
+# loss-based e naive são dois ataques: cada um tem o próprio painel, com o próprio controle
+INVERSIONS = (("loss", "loss-based", "#2a78d6"), ("naive", "naive", "#eb6834"))
+CONTROL_GRAY = "#7f8c8d"
 
 
 def fig_replication(df, out):
+    """Uma linha por ataque (correlação com a classe e SSIM, com controle e imagem em branco) e a acurácia."""
     df = df.copy()
     df["x"] = df["condition"].str.replace("dp", "").astype(float)
-    fig, axes = plt.subplots(1, 3, figsize=(14, 4))
-    band(axes[0], "x", df, "mean_ssim_loss", "loss-based")
-    band(axes[0], "x", df, "mean_ssim_naive", "naive")
-    if "mean_ssim_loss_control" in df:
-        band(axes[0], "x", df, "mean_ssim_loss_control", "controle: modelo global")
-        axes[0].axhline(df["mean_ssim_blank"].median(), color="k", ls=":", label="imagem em branco")
-    axes[0].set(title="SSIM da reconstrução", xlabel="noise_scale (DP absoluta)", ylabel="SSIM")
-    axes[0].legend()
-    band(axes[1], "x", df, "target_client_accuracy", "dados do cliente-alvo")
-    band(axes[1], "x", df, "final_accuracy", "teste MNIST")
-    axes[1].set(title="Acurácia do modelo global", xlabel="noise_scale", ylabel="acurácia")
-    axes[1].legend()
-    if "mean_corr_class_loss" in df:
-        band(axes[2], "x", df, "mean_corr_class_loss", "loss-based")
-        band(axes[2], "x", df, "mean_corr_class_naive", "naive")
-        band(axes[2], "x", df, "mean_corr_class_loss_control", "controle: modelo global")
-        axes[2].axhline(0, color="k", ls=":", label="imagem em branco")
-        axes[2].set(title="Correlação com a imagem média da classe", xlabel="noise_scale", ylabel="correlação")
-        axes[2].legend()
-    elif "mean_confidence_loss" in df:  # resultados anteriores à correlação com a classe
-        band(axes[2], "x", df, "mean_confidence_loss", "loss-based")
-        axes[2].set(title="Confiança final da classe-alvo", xlabel="noise_scale", ylabel="P(classe-alvo)")
+    fig = plt.figure(figsize=(14, 7.2))
+    grid = fig.add_gridspec(2, 3)
+    for row, (key, label, color) in enumerate(INVERSIONS):
+        for col, (metric, name, blank, top) in enumerate((
+                ("corr_class", "correlação com a imagem média da classe", 0.0, 0.8),
+                ("ssim", "SSIM com a foto real mais parecida", df["mean_ssim_blank"].median(), 0.35))):
+            if f"mean_{metric}_{key}" not in df:
+                continue
+            ax = fig.add_subplot(grid[row, col])
+            band(ax, "x", df, f"mean_{metric}_{key}", "modelo do cliente", color)
+            band(ax, "x", df, f"mean_{metric}_{key}_control", "controle: modelo global", CONTROL_GRAY, "--")
+            ax.axhline(blank, color="k", ls=":", lw=1, label="imagem em branco")
+            ax.set_title(f"{label[0].upper()}{label[1:]}: {name}", fontsize=10)
+            ax.set(xlabel="desvio do ruído em cada peso", ylim=(-0.07 if blank == 0 else 0, top))
+            ax.legend(fontsize=8)
+    ax = fig.add_subplot(grid[:, 2])
+    band(ax, "x", df, "target_client_accuracy", "dados do cliente-alvo", "#1baf7a")
+    band(ax, "x", df, "final_accuracy", "teste MNIST", "#1baf7a", "--")
+    ax.set_title("Acurácia do modelo global (a mesma para os dois ataques)", fontsize=10)
+    ax.set(xlabel="desvio do ruído em cada peso", ylim=(0, 1))
+    ax.legend(fontsize=8, loc="lower left")
     fig.tight_layout()
     fig.savefig(out / "replication_check.png", dpi=140)
     plt.close(fig)
 
 
 def fig_inversion(df, order, out, name, title):
-    """Inversão de modelo por condição: correlação com a classe (ataques e controle) e acurácia."""
-    series = [("mean_corr_class_loss", "loss-based", "#c0392b", "o"),
-              ("mean_corr_class_naive", "naive", "#2980b9", "s"),
-              ("mean_corr_class_loss_control", "controle do loss-based", "#7f8c8d", "D")]
-    series = [s for s in series if s[0] in df]
-    if not series:
+    """Por condição: correlação com a classe de cada ataque, ao lado do controle dele, e acurácia."""
+    shown = [a for a in INVERSIONS if f"mean_corr_class_{a[0]}" in df]
+    if not shown:
         return
-    fig, axes = plt.subplots(1, 2, figsize=(11, 0.55 * len(order) + 1.9), sharey=True,
-                             gridspec_kw={"width_ratios": [1.7, 1]})
+    fig, axes = plt.subplots(1, len(shown) + 1, figsize=(4.4 * (len(shown) + 1), 0.55 * len(order) + 1.9), sharey=True)
     y = np.arange(len(order))
-    for k, (col, label, color, marker) in enumerate(series):
+
+    def points(ax, col, shift, **style):
         stats = [_med_iqr(df, c, col) for c in order]
-        axes[0].errorbar([s[0] for s in stats], y + (k - 1) * 0.2, fmt=marker, color=color, ms=6, label=label,
-                         xerr=np.array([[s[1] for s in stats], [s[2] for s in stats]]), capsize=2, lw=1.2)
-    axes[0].axvline(0, color="k", ls=":", lw=1, label="imagem em branco")
-    axes[0].set(xlabel="correlação com a imagem média da classe", title=title)
-    below = -0.6 / (0.77 * (0.55 * len(order) + 1.9))  # logo abaixo do rótulo do eixo, em fração do painel
-    axes[0].legend(fontsize=8, ncol=4, loc="upper center", bbox_to_anchor=(0.5, below), frameon=False)
-    stats = [_med_iqr(df, c, "final_accuracy") for c in order]
-    axes[1].errorbar([s[0] for s in stats], y, fmt="o", color="#2c3e50", ms=6, capsize=2, lw=1.2,
-                     xerr=np.array([[s[1] for s in stats], [s[2] for s in stats]]))
-    axes[1].set(xlabel="acurácia no teste", title="Utilidade")
+        ax.errorbar([s[0] for s in stats], y + shift, ms=6, capsize=2, lw=1.2, ls="none",
+                    xerr=np.array([[s[1] for s in stats], [s[2] for s in stats]]), **style)
+
+    for ax, (key, label, color) in zip(axes, shown):
+        points(ax, f"mean_corr_class_{key}", -0.12, marker="o", color=color, label="ataque")
+        if f"mean_corr_class_{key}_control" in df:
+            points(ax, f"mean_corr_class_{key}_control", 0.12, marker="D", color=CONTROL_GRAY, label="controle")
+        ax.axvline(0, color="k", ls=":", lw=1, label="imagem em branco")
+        ax.set(xlabel="correlação com a imagem média da classe", title=f"{label[0].upper()}{label[1:]}")
+        ax.legend(fontsize=8)
+    lims = [ax.get_xlim() for ax in axes[:-1]]  # mesma escala: os painéis dos ataques são comparáveis
+    for ax in axes[:-1]:
+        ax.set_xlim(min(lo for lo, _ in lims), max(hi for _, hi in lims))
+    points(axes[-1], "final_accuracy", 0, marker="o", color="#2c3e50")
+    axes[-1].set(xlabel="acurácia no teste", title="Utilidade")
     axes[0].set_yticks(y, order)
     axes[0].invert_yaxis()
     for ax in axes:
         ax.grid(axis="x", alpha=0.25)
         ax.spines[["top", "right"]].set_visible(False)
-    fig.savefig(out / f"{name}.png", dpi=140, bbox_inches="tight")
+    fig.suptitle(title)
+    fig.tight_layout()
+    fig.savefig(out / f"{name}.png", dpi=140)
     plt.close(fig)
 
 

@@ -5,7 +5,7 @@ import pytest
 import yaml
 
 from apoio_testes import open_app, open_tab, tiny, widget
-from attacks.model_inversion import ModelInversionAttack
+from attacks.model_inversion import LossBasedAttack
 from experiments import catalog
 from experiments.runner import run_experiment, run_with_live
 from federated.state import clone_state, state_to_vector
@@ -21,7 +21,7 @@ from ui import services as svc
 def test_offers_isolation_to_other_attacks():
     comp = catalog.provider("isolate_updates")
     assert comp.name == "contribution_isolation" and not comp.is_core
-    assert isinstance(ModelInversionAttack(lambda: None, target_client=0)._isolation, ContributionIsolationAttack)
+    assert isinstance(LossBasedAttack(lambda: None, target_client=0)._isolation, ContributionIsolationAttack)
 
 
 def test_isolation_regime_matches_individual_regime():
@@ -32,8 +32,8 @@ def test_isolation_regime_matches_individual_regime():
     rng = np.random.default_rng(0)
     G = rng.normal(scale=0.05, size=(4, dim))
 
-    ind = ModelInversionAttack(model_fn, target_client=0, regime="individual")
-    agg = ModelInversionAttack(model_fn, target_client=0, regime="aggregate")
+    ind = LossBasedAttack(model_fn, target_client=0, regime="individual")
+    agg = LossBasedAttack(model_fn, target_client=0, regime="aggregate")
     for r, parts in enumerate([[0, 1], [1, 2], [2, 3], [0, 3], [0, 2], [1, 3]]):
         w = {c: 0.5 for c in parts}
         common = dict(
@@ -63,8 +63,7 @@ def test_inversion_attack_reports_isolation_metrics_in_aggregate_regime(tmp_path
         "aggregation": {"name": "fedavg"},
         "server": {"observation": "aggregate", "keep_global_fixed": True},
         "defense": {"name": "secure_agg"},
-        "attack": {"name": "model_inversion", "target_client": 0, "target_classes": [0],
-                   "loss_params": {"iterations": 20}, "naive_params": {"max_iterations": 20}},
+        "attack": {"name": "loss_based", "target_client": 0, "target_classes": [0], "iterations": 20},
     }
     res = run_experiment(cfg)
     att = res["attack"]
@@ -136,9 +135,9 @@ def test_warmup_then_exact_isolation(tmp_path):
 
 def test_isolation_findings():
     agg = svc.apply_form(svc.load_preset("controlled_isolation_random"),
-                         {"keep_global_fixed": False, "attack": "model_inversion", "observation": "aggregate"})
+                         {"keep_global_fixed": False, "attack": "loss_based", "observation": "aggregate"})
     f = dg.facts_from_config(agg)
-    found = interface.isolation_findings(f, {"attack": "model_inversion", "regime": "aggregate",
+    found = interface.isolation_findings(f, {"attack": "loss_based", "regime": "aggregate",
                                              "recovery_rel_l2_post": 0.69}, None)
     assert found[0].level == "erro" and found[0].title.startswith("Condição 1")
     assert "0.69" in found[0].text

@@ -209,7 +209,7 @@ def compare_panel(items: list[Comparison], key: str) -> None:
         return
     st.subheader("Ataque lado a lado")
     if len(items) > 1:
-        i = st.radio("Método", range(len(items)), format_func=lambda j: items[j].title, horizontal=True,
+        i = st.radio("O que comparar", range(len(items)), format_func=lambda j: items[j].title, horizontal=True,
                      key=f"cmp_g::{key}")
     else:
         i = 0

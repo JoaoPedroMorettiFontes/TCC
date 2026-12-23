@@ -4,13 +4,14 @@ Uso:
     python scripts/demo_runs.py                  # roda as demonstrações em results/
     python scripts/demo_runs.py --figure-only    # só refaz as figuras a partir de results/
 
-Primeiro a do núcleo; as demais usam configurações de extensões e são puladas se a extensão não
+Primeiro as do núcleo; as demais usam configurações de extensões e são puladas se a extensão não
 estiver em plugins/:
-  1. paper_inversion: inversão de modelo no cenário de [12], com controles (4 classes);
-  2. isolation_random: isolamento de contribuições sob agregação segura;
-  3. gi_individual: inversão de gradientes, servidor vê o delta (h=100, n=16);
-  4. gi_secure_agg: a mesma, mas o servidor só vê agregados e isola o alvo (pares ativos);
-  5. gi_paper_model: inversão de gradientes no modelo e tamanho de [12] (h=10, n=50).
+  1. loss_based: ataque loss-based no cenário de [12], com controles (4 classes);
+  2. naive: ataque naive no mesmo cenário;
+  3. isolation_random: isolamento de contribuições sob agregação segura;
+  4. gi_individual: inversão de gradientes, servidor vê o delta (h=100, n=16);
+  5. gi_secure_agg: a mesma, mas o servidor só vê agregados e isola o alvo (pares ativos);
+  6. gi_paper_model: inversão de gradientes no modelo e tamanho de [12] (h=10, n=50).
 """
 
 from __future__ import annotations
@@ -31,7 +32,8 @@ from experiments.runner import run_experiment  # noqa: E402
 from vitrine_runs import draw_figures, print_run  # noqa: E402
 
 DEMOS = {
-    "demo_paper_inversion": ("paper_replication", {"attack.target_classes": [0, 3, 7, 9]}),
+    "demo_loss_based": ("vitrine_loss_based", {"attack.target_classes": [0, 3, 7, 9]}),
+    "demo_naive": ("vitrine_naive", {"attack.target_classes": [0, 3, 7, 9]}),
     "demo_isolation_random": ("controlled_isolation_random", {}),
     "demo_gi_individual": ("gradient_inversion", {}),
     "demo_gi_secure_agg": ("gradient_inversion", {

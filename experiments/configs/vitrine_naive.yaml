@@ -1,0 +1,53 @@
+# Vitrine: ataque naive (perturbações aleatórias, sem gradiente) nas condições de [12], sem defesa.
+#
+# MLP 784-10-10, 5 clientes, 50 amostras, lote completo, 50 rodadas. O servidor inverte o modelo do
+# cliente-alvo para cada uma das 10 classes e, como controle, inverte o modelo global que o cliente
+# recebeu na última rodada (o mesmo estado sem a atualização local dele). As imagens do alvo e do
+# controle saem praticamente iguais: a reconstrução mostra o que o modelo aprendeu sobre a classe,
+# com os dados de todos, e não uma amostra do cliente. Resultado negativo válido.
+experiment:
+  name: vitrine_naive
+  seed: 1
+  output_root: results
+
+data:
+  dataset: mnist
+  root: data/raw
+  num_clients: 5
+  samples_per_client: 50
+  partition: random_overlap
+  batch_size: 50
+
+model:
+  name: mlp
+  input_dim: 784
+  hidden_dims: [10]
+  num_classes: 10
+  init: paper
+
+training:
+  rounds: 50
+  local_epochs: 5
+  lr: 0.1
+  momentum: 0.0
+  device: cpu
+
+participation:
+  mode: full
+
+aggregation:
+  name: fedavg
+
+server:
+  observation: individual
+  keep_global_fixed: false
+  active_composition: false
+
+defense:
+  name: none
+
+attack:
+  name: naive
+  target_client: 0
+  regime: individual
+  controls: true

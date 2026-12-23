@@ -47,7 +47,7 @@ st.caption(
     "deixa de funcionar, sempre com as condições explícitas e com controles."
 )
 
-DEFAULT_PRESET = "paper_replication"
+DEFAULT_PRESET = "vitrine_loss_based"
 CORE_DATASETS = [n for n, c in catalog.datasets().items() if c.is_core]
 TAB_LABELS = ["Início", "Configurar e executar", "Ao vivo", "Resultados", "Explorar suites",
               "Comparar execuções", "Guia", "Referências"]
@@ -60,7 +60,7 @@ tab_home, tab_run, tab_live, tab_res, tab_suite, tab_cmp, tab_guide, tab_ref = s
 # reatribuídos aqui para sobreviver; a aba Configurar e executar é sempre desenhada (o
 # formulário nunca perde o que foi preenchido).
 for _key in ("res_run", "live_sel", "suite_name", "suite_metric", "guide_sec", "cmp_runs", "home_preset",
-             "vit_core", "vit_ext"):
+             *[k for k in st.session_state if str(k).startswith("vit_")]):  # vitrine de cada ataque
     if _key in st.session_state:
         st.session_state[_key] = st.session_state[_key]
 
@@ -239,7 +239,8 @@ def _render_home() -> None:
     core, extensions = _panels(True), _panels(False)
     for comp, mod in core:
         st.subheader(comp.label)
-        _showcases([(comp, mod)], runs, "vit_core")
+        st.caption(comp.description + (f" Referências: {comp.references}." if comp.references else ""))
+        _showcases([(comp, mod)], runs, f"vit_{comp.name}")
         if hasattr(mod, "render_home"):
             mod.render_home()
     with st.expander("Como a plataforma funciona: o que circula, o que o servidor vê e como navegar"):

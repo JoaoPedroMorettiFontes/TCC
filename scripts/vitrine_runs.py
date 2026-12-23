@@ -2,11 +2,11 @@
 
 Uso:
     python scripts/vitrine_runs.py                  # roda todas as configurações vitrine_*
-    python scripts/vitrine_runs.py model_inversion  # só as que contêm o texto
+    python scripts/vitrine_runs.py loss_based       # só as que contêm o texto (loss_based, naive, gi...)
     python scripts/vitrine_runs.py --figure-only    # refaz só as figuras, a partir de results/
 
-As configurações vitrine_*.yaml vêm do catálogo: primeiro as do núcleo (inversão de modelo nas
-condições de [12], com ruído gaussiano e com agregação segura), depois as que cada extensão traz.
+As configurações vitrine_*.yaml vêm do catálogo: primeiro as do núcleo (loss-based e naive, cada um
+nas condições de [12], com ruído gaussiano e com agregação segura), depois as que cada extensão traz.
 Cada ataque desenha as próprias figuras (gancho figures do módulo `analysis` do registro).
 """
 

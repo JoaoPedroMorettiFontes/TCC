@@ -1,10 +1,10 @@
-"""Inversão de modelo: algoritmos, regimes de entrada e integração com o runner."""
+"""Ataques loss-based e naive: algoritmos, regimes de entrada e integração com o runner."""
 
 import numpy as np
 import torch
 
 from attacks.model_inversion import (
-    ModelInversionAttack,
+    LossBasedAttack,
     best_match_metrics,
     class_match_metrics,
     invert_loss_based,
@@ -63,26 +63,37 @@ def test_best_match_perfect_and_requires_reference():
     raise AssertionError("deveria exigir amostras de referência")
 
 
-def test_runner_integration(tmp_path):
-    cfg = {
-        "experiment": {"name": "inv", "seed": 3, "output_root": str(tmp_path)},
-        "data": {"dataset": "mnist", "root": "data/raw", "num_clients": 2,
-                 "samples_per_client": 20, "partition": "iid", "batch_size": 4},
-        "model": {"name": "mlp", "input_dim": 784, "hidden_dims": [4], "num_classes": 10},
-        "training": {"rounds": 2, "local_epochs": 1, "lr": 0.1, "device": "cpu"},
-        "participation": {"mode": "full"},
-        "aggregation": {"name": "fedavg"},
-        "server": {"observation": "individual"},
-        "defense": {"name": "none"},
-        "attack": {"name": "model_inversion", "target_client": 0, "target_classes": [0, 1],
-                   "loss_params": {"iterations": 50}, "naive_params": {"max_iterations": 50}},
-    }
-    res = run_experiment(cfg)["attack"]
-    assert res["regime"] == "individual"
-    assert set(res["per_class"]) == {"0", "1"}
-    assert "mean_ssim_loss" in res or all(
-        "ssim" not in e["loss"] for e in res["per_class"].values()  # classe ausente no cliente
-    )
+def test_each_attack_alone_matches_the_paired_run(tmp_path):
+    """Cada ataque roda sozinho pelo próprio nome, só com as medidas dele, e dá os mesmos números e
+    imagens que na execução das suítes, que mede os dois sobre o mesmo modelo treinado."""
+    def run(attack):
+        cfg = {
+            "experiment": {"name": attack["name"], "seed": 3, "output_root": str(tmp_path)},
+            "data": {"dataset": "mnist", "root": "data/raw", "num_clients": 2,
+                     "samples_per_client": 40, "partition": "iid", "batch_size": 8},
+            "model": {"name": "mlp", "input_dim": 784, "hidden_dims": [4], "num_classes": 10},
+            "training": {"rounds": 2, "local_epochs": 1, "lr": 0.1, "device": "cpu"},
+            "participation": {"mode": "full"},
+            "aggregation": {"name": "fedavg"},
+            "server": {"observation": "individual"},
+            "defense": {"name": "none"},
+            "attack": {"target_client": 0, "target_classes": [0, 1], **attack},
+        }
+        summary = run_experiment(cfg)
+        with np.load(f"{summary['run']['run_dir']}/attack_artifacts.npz") as art:
+            return summary["attack"], dict(art)
+
+    both, both_art = run({"name": "model_inversion", "loss_params": {"iterations": 50, "learning_rate": 0.02},
+                          "naive_params": {"max_iterations": 50, "sigma": 0.05}})
+    for name, options, key, other in (("loss_based", {"iterations": 50, "learning_rate": 0.02}, "loss", "naive"),
+                                      ("naive", {"max_iterations": 50, "sigma": 0.05}, "naive", "loss")):
+        res, art = run({"name": name, **options})
+        assert res["attack"] == name and res["regime"] == "individual" and set(res["per_class"]) == {"0", "1"}
+        assert res[f"mean_ssim_{key}"] and not any(f"_{other}" in k for k in res)
+        assert all(other not in e for e in res["per_class"].values())
+        assert {k: v for k, v in both.items() if f"_{key}" in k} == {k: v for k, v in res.items() if f"_{key}" in k}
+        assert set(art) == {k for k in both_art if f"__{key}__" in k}
+        assert all(np.array_equal(art[k], both_art[k]) for k in art)
 
 
 def test_mann_whitney_detects_shift():
@@ -156,7 +167,7 @@ def test_global_regime_inverts_the_model_the_server_already_has():
     first, last = clone_state(model_fn().state_dict()), clone_state(model_fn().state_dict())
     for v in last.values():
         v += 0.5
-    attack = ModelInversionAttack(model_fn, target_client=0, regime="global")
+    attack = LossBasedAttack(model_fn, target_client=0, regime="global")
     attack.start_round = 1  # mesmo com aquecimento ignorado, o controle é o modelo da primeira rodada
     _observe(attack, [first, last, last])
     state, base, regime, _ = attack._target_weights()
@@ -172,13 +183,13 @@ def test_auto_regime_without_isolation(monkeypatch):
     model_fn = make_model_fn("mlp", seed=0, hidden_dims=(4,))
     st = clone_state(model_fn().state_dict())
     n = state_to_vector(st).size
-    seen = ModelInversionAttack(model_fn, target_client=0)
+    seen = LossBasedAttack(model_fn, target_client=0)
     _observe(seen, [st], [np.ones(n)])
     assert seen._target_weights()[2] == "individual"
-    hidden = ModelInversionAttack(model_fn, target_client=0)
+    hidden = LossBasedAttack(model_fn, target_client=0)
     _observe(hidden, [st, st])
     assert hidden._target_weights()[2] == "global"
-    forced = ModelInversionAttack(model_fn, target_client=0, regime="aggregate")
+    forced = LossBasedAttack(model_fn, target_client=0, regime="aggregate")
     _observe(forced, [st, st])
     assert "isola contribuições" in forced.finalize(None)["error"]
 

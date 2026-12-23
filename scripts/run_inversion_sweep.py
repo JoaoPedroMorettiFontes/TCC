@@ -1,7 +1,7 @@
 """Varredura de inversão de modelo: sementes x escala de ruído de DP local.
 
-Para cada (semente, ruído) executa o cenário controlado com `model_inversion` e
-registra SSIM/PSNR/MSE médios por método. Compara cada ruído contra o ruído 0 com o
+Para cada (semente, ruído) executa o cenário com `model_inversion` (os dois sobre o mesmo modelo) e
+registra SSIM/PSNR/MSE médios de cada ataque (loss-based e naive). Compara cada ruído contra o ruído 0 com o
 teste de Mann-Whitney (metodologia do artigo SBSeg 2025). Saída:
 results/inversion_sweep.csv e results/inversion_sweep_stats.csv.
 

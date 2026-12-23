@@ -23,7 +23,7 @@ Documentos de referência:
 
 | | O que traz |
 | --- | --- |
-| **Núcleo** | inversão de modelo (*loss-based* e *naive*), avaliada em [12], com controles; ruído gaussiano local, agregação segura simulada, CKKS (TenSEAL) e seleção por lotes de clientes; MLP, CNN e MLP pré-treinada com LoRA; MNIST, Fashion-MNIST e KMNIST; acesso do servidor configurável (cada cliente, só alguns ou só a soma) |
+| **Núcleo** | os dois ataques de inversão de modelo avaliados em [12], *loss-based* (usa os pesos) e *naive* (só consulta a confiança), cada um um componente, com controles; ruído gaussiano local, agregação segura simulada, CKKS (TenSEAL) e seleção por lotes de clientes; MLP, CNN e MLP pré-treinada com LoRA; MNIST, Fashion-MNIST e KMNIST; acesso do servidor configurável (cada cliente, só alguns ou só a soma) |
 | **Extensões que acompanham** (`plugins/`) | isolamento de contribuições por observações de várias rodadas; inversão de gradientes (analítica, casamento e módulo de impressão) com inferência de pertencimento; poda do delta; inferência de rótulos |
 
 Cada ataque, defesa, modelo ou conjunto de dados é um componente de um catálogo
@@ -39,7 +39,7 @@ interface o usam pelo nome.
 
 ```
 federated/    núcleo federado (cliente, servidor, agregação, seleção de participantes)
-attacks/      ataque do núcleo (model_inversion/) e a interface comum dos ataques
+attacks/      ataques do núcleo (model_inversion/: loss_based.py e naive.py) e a interface comum
 defenses/     defesas do núcleo (dp/, secure_agg/, he/)
 plugins/      extensões: os demais ataques e o que o usuário acrescentar, carregados sozinhos;
               cada pasta traz as próprias configurações, suítes e testes
@@ -72,7 +72,8 @@ O treinamento local funciona em CPU; há caminho opcional para GPU (CUDA) via co
 ## Como rodar
 
 ```
-python -m experiments.runner --config experiments/configs/vitrine_model_inversion.yaml
+python -m experiments.runner --config vitrine_loss_based             # ataque loss-based
+python -m experiments.runner --config vitrine_naive                  # ataque naive
 python -m experiments.runner --config controlled_isolation_random    # o nome basta, inclusive nas extensões
 python -m experiments.runner --config paper_replication --set defense.dp.noise_scale=0.05
 ```
@@ -139,11 +140,14 @@ python scripts/demo_runs.py
 | Suítes | Pergunta |
 | --- | --- |
 | `replication_check` | os resultados de [12] se repetem, e o que os controles dizem deles? |
-| `defesas_inversao` | qual defesa impede a inversão de modelo, e a que custo? |
-| `lora_inversao` | o que sobra da inversão de modelo quando só os adaptadores LoRA são treinados? |
-| `inversion_signal` | quando a inversão de modelo revela algo específico do cliente? |
+| `defesas_inversao` | qual defesa impede o loss-based e o naive, e a que custo? |
+| `lora_inversao` | o que sobra de cada um dos dois quando só os adaptadores LoRA são treinados? |
+| `inversion_signal` | quando o loss-based e o naive revelam algo específico do cliente? |
 | `custos_defesas`, `sens_*`, `def_batch_partition`, `inversion_regimes` | extensão de isolamento: condições, defesas e custos |
 | `gi_*`, `lora_rank`, `lora_camadas`, `lora_he`, `mia_regimes` | extensão de inversão de gradientes e pertencimento |
+
+As quatro primeiras e `inversion_regimes` usam `attack.name: model_inversion`, um registro que treina uma vez e roda os dois
+ataques, separados, sobre o mesmo modelo. Cada um tem as próprias colunas nos resultados.
 
 Tudo de uma vez (testes, todas as suítes, relatório, demonstrações), com modo rápido de
 conferência:
@@ -169,8 +173,8 @@ Interface gráfica local:
 streamlit run ui/app.py
 ```
 
-- **Início:** cenários da inversão de modelo (sem defesa, com ruído, com agregação segura), os
-  números da réplica e, em seguida, os das extensões ligadas.
+- **Início:** uma seção para o loss-based e uma para o naive, cada uma com os cenários (sem defesa, com
+  ruído, com agregação segura) e os números da réplica; em seguida, as das extensões ligadas.
 - **Configurar e executar:** todas as opções, com validação, o painel para ligar e desligar ataques
   e defesas e uma prévia que muda a cada campo: a rede, os dados de cada cliente, quem participa e
   o que o servidor vê. Os campos vêm do catálogo.

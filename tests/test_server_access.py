@@ -122,7 +122,7 @@ def test_preview_matches_the_run(tmp_path, form):
     cfg = tiny("paper_replication", num_clients=5, rounds=6, attack="model_inversion",
                attack_params={**FAST, "regime": "auto"}, **form)
     cfg["experiment"]["output_root"] = str(tmp_path)
-    comp = catalog.attacks()["model_inversion"]
+    comp = catalog.get("attack", "model_inversion")
     build = comp.build
     try:
         comp.build = lambda block, ctx: Spy(build(block, ctx))

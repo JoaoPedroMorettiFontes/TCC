@@ -199,7 +199,7 @@ def attack_findings(f: dict, att: dict | None = None, rounds: pd.DataFrame | Non
     name = f.get("attack", "none")
     if name in (None, "none"):
         return []
-    comp = catalog.attacks(include_disabled=True).get(name)
+    comp = catalog.find("attack", name)
     isolator = catalog.provider("isolate_updates")
     out: list[Finding] = []
     if isolator is not None and isolator.name != name and _uses_isolation(f, att):

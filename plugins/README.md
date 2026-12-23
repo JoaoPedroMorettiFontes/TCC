@@ -1,7 +1,7 @@
 # Extensões: ataques, defesas, modelos e conjuntos de dados
 
-O núcleo da plataforma traz um ataque (a inversão de modelo, em `attacks/`) e as defesas
-(`defenses/`). Tudo o mais é extensão e mora aqui. O que acompanha a plataforma:
+O núcleo da plataforma traz dois ataques de inversão de modelo (o loss-based e o naive, em `attacks/`)
+e as defesas (`defenses/`). Tudo o mais é extensão e mora aqui. O que acompanha a plataforma:
 
 | Extensão | Tipo | O que faz |
 | --- | --- | --- |
@@ -19,8 +19,8 @@ Os números entre colchetes seguem `docs/referencias.md`.
   núcleo. Um componente desligado some dos seletores, e o runner recusa uma configuração que o use.
 - **Remover:** apague o arquivo ou a pasta. As configurações, suítes, testes e painéis da
   extensão vão junto. O núcleo não importa nada daqui.
-- **Dependência entre extensões:** a inversão de gradientes e o regime `aggregate` da inversão de
-  modelo usam o isolamento quando o servidor só vê agregados. Sem `contribution_isolation/`, esses
+- **Dependência entre extensões:** a inversão de gradientes e o regime `aggregate` do
+  loss-based e do naive usam o isolamento quando o servidor só vê agregados. Sem `contribution_isolation/`, esses
   casos são recusados com o motivo; os demais continuam valendo.
 
 ## Como uma extensão é carregada
@@ -322,7 +322,9 @@ existam.
 
 Sem nada disto, a interface já mostra as métricas do ataque (cada `x` ao lado de `x_control`),
 as chaves citadas em `highlights` primeiro e as imagens de `attack_artifacts.npz`. Para ir além,
-registre `interface=f"{__name__}.interface"`, um módulo com qualquer subconjunto de:
+registre `interface=f"{__name__}.interface"`, um módulo com qualquer subconjunto dos nomes abaixo. Se dois
+ataques dividem o mesmo código de painel, aponte para um objeto de cada um, com `"modulo:OBJETO"` (o
+loss-based e o naive fazem isso):
 
 | Nome no módulo | O que faz |
 | --- | --- |
@@ -341,8 +343,9 @@ E `analysis=f"{__name__}.analysis"`, um módulo sem Streamlit com qualquer subco
 `attacks/model_inversion/interface.py` serve de modelo, com as assinaturas completas.
 
 Outros campos do registro: `short` (nome curto do diagrama), `highlights` (métricas em destaque),
-`summarize` (linha de resumo no terminal) e `provides` (capacidade oferecida a outras extensões;
-hoje existe `isolate_updates`).
+`summarize` (linha de resumo no terminal), `provides` (capacidade oferecida a outras extensões;
+hoje existe `isolate_updates`) e `combines` (nomes de ataques que este registro roda juntos sobre o
+mesmo modelo, para suítes; não aparece na interface e fica desligado se um deles estiver).
 
 ## Configurações usadas por ataques sobre um cliente
 

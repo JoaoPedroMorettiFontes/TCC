@@ -69,9 +69,9 @@ def plugin_file(tmp_path):
 
 
 def test_core_and_extensions_are_told_apart():
-    """Núcleo: inversão de modelo e as três defesas. Todo o resto vem de plugins/, e vem depois."""
+    """Núcleo: loss-based, naive e as três defesas. Todo o resto vem de plugins/, e vem depois."""
     assert not catalog.PLUGIN_ERRORS, catalog.PLUGIN_ERRORS
-    assert [n for n, c in catalog.attacks().items() if c.is_core] == ["model_inversion"]
+    assert [n for n, c in catalog.attacks().items() if c.is_core] == ["loss_based", "naive"]
     assert [n for n, c in catalog.defenses().items() if c.is_core] == ["dp_local", "secure_agg", "he_ckks"]
     for comps in (catalog.attacks(), catalog.defenses()):
         flags = [c.is_core for c in comps.values()]
@@ -133,15 +133,21 @@ def test_declared_defaults_match_the_code():
 
 
 def test_declared_inversion_defaults_match_the_functions():
-    """Opções aninhadas (loss_params, naive_params) contra a assinatura das funções que as recebem."""
+    """Opções de cada ataque de inversão contra a assinatura da função que as recebe."""
     from attacks.model_inversion import invert_loss_based, invert_naive
 
     fns = {"loss_params": inspect.signature(invert_loss_based).parameters,
            "naive_params": inspect.signature(invert_naive).parameters}
-    for p in catalog.attacks()["model_inversion"].params:
-        group, _, key = p.key.partition(".")
-        if key:
-            assert fns[group][key].default == p.default, p.key
+    alone = {"loss_based": "loss_params", "naive": "naive_params"}
+    common = {"target_client", "target_classes", "regime", "controls", "methods"}
+    checked = 0
+    for name in (*alone, "model_inversion"):
+        for p in catalog.find("attack", name).params:
+            if p.key not in common:
+                group, _, key = p.key.partition(".") if name == "model_inversion" else (alone[name], "", p.key)
+                assert fns[group][key].default == p.default, (name, p.key)
+                checked += 1
+    assert checked == 3 + 5 + 3
 
 
 def test_component_block_keeps_hidden_keys_and_resets_on_switch():
@@ -215,12 +221,27 @@ def test_any_component_can_be_turned_off(switches):
 
 
 def test_turned_off_component_hides_its_presets_and_refuses_to_run(switches, tmp_path):
-    cfg = svc.load_preset("paper_replication")
-    catalog.set_enabled("attack", "model_inversion", False)
-    assert "paper_replication" not in svc.list_presets() and "controlled_baseline" in svc.list_presets()
+    cfg = svc.load_preset("vitrine_loss_based")
+    catalog.set_enabled("attack", "loss_based", False)
+    presets = svc.list_presets()
+    assert "vitrine_loss_based" not in presets and {"controlled_baseline", "vitrine_naive"} <= set(presets)
     cfg["experiment"]["output_root"] = str(tmp_path / "res")
     with pytest.raises(ValueError, match="desligado"):
         run_experiment(cfg)
+
+
+def test_combination_is_not_listed_and_follows_its_attacks(switches):
+    """O registro que mede loss-based e naive juntos serve às suítes: roda pelo nome, mas não é um ataque
+    a mais nas listas, e só funciona com os dois ligados."""
+    assert catalog.get("attack", "model_inversion").combines == ("loss_based", "naive")
+    assert "model_inversion" not in catalog.attacks(include_disabled=True)
+    assert "model_inversion" not in svc.attack_names() and "paper_replication" not in svc.list_presets()
+    assert not any(row["nome"] == "model_inversion" for row in catalog.describe())
+    assert svc.validate_config(svc.load_preset("paper_replication"))[0] == []  # as suítes a usam
+    catalog.set_enabled("attack", "naive", False)
+    with pytest.raises(ValueError, match="naive está desligado"):
+        catalog.get("attack", "model_inversion")
+    assert catalog.get("attack", "loss_based")
 
 
 def test_folder_extension_brings_configs_suites_and_capability(tmp_path, monkeypatch):
@@ -262,7 +283,7 @@ def test_broken_extension_does_not_stop_the_platform(tmp_path, monkeypatch):
     monkeypatch.setattr(catalog, "PLUGIN_ERRORS", {})
     assert catalog.rescan_plugins() == []
     assert "modulo_que_nao_existe" in catalog.PLUGIN_ERRORS[str(folder / "quebrada.py")]
-    assert "model_inversion" in catalog.attacks()
+    assert "loss_based" in catalog.attacks()
 
 
 CORE_ONLY = textwrap.dedent("""
@@ -275,7 +296,7 @@ CORE_ONLY = textwrap.dedent("""
     from experiments.runner import run_experiment
     from ui import services as svc
 
-    assert list(catalog.attacks()) == ["model_inversion"], list(catalog.attacks())
+    assert list(catalog.attacks()) == ["loss_based", "naive"], list(catalog.attacks())
     assert list(catalog.defenses()) == ["dp_local", "secure_agg", "he_ckks"]
     assert set(catalog.suite_files()) and all(p.parent == catalog.CORE_SUITES for p in catalog.suite_files().values())
     for name in catalog.config_files():
@@ -285,7 +306,9 @@ CORE_ONLY = textwrap.dedent("""
         cfg["training"].update(rounds=2, local_epochs=1)
         cfg["data"].update(samples_per_client=6, batch_size=6)
         if cfg["attack"]["name"] != "none":
-            cfg["attack"].update(target_classes=[0], loss_params={"iterations": 5}, naive_params={"max_iterations": 5})
+            few = {"loss_based": {"iterations": 5}, "naive": {"max_iterations": 5}}
+            both = {"loss_params": few["loss_based"], "naive_params": few["naive"]}
+            cfg["attack"].update(target_classes=[0], **few.get(cfg["attack"]["name"], both))
         run_experiment(cfg)
 
     import os

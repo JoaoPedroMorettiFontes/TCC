@@ -8,7 +8,7 @@ nome; a interface desenha os campos a partir dos parâmetros; a validação de c
 roda junto com a validação geral da configuração. Nada disso depende de listas fixas.
 
 Onde os componentes são registrados:
-  - núcleo: attacks/catalogo.py (inversão de modelo) e defenses/catalogo.py (ruído gaussiano,
+  - núcleo: attacks/catalogo.py (inversão de modelo loss-based e naive) e defenses/catalogo.py (ruído gaussiano,
     agregação segura e cifra homomórfica), models/catalogo.py e data/catalogo.py;
   - extensões: tudo o que estiver na pasta plugins/ da raiz do repositório, carregado sozinho em
     ordem alfabética. Uma extensão é um arquivo .py ou uma pasta com __init__.py; a pasta pode
@@ -19,6 +19,10 @@ Onde os componentes são registrados:
 
 Ligar e desligar sem apagar: set_enabled grava plugins/desativados.yaml (fora do git). Vale para
 qualquer componente, do núcleo ou de extensão. Um componente desligado some das listas e não roda.
+
+Combinações: um registro com `combines=("loss_based", "naive")` não é um ataque a mais, e sim o jeito
+de medir vários sobre o mesmo modelo treinado (as suítes usam). Roda pelo nome no YAML, mas não
+aparece nas listas, e só fica ligado enquanto todos os ataques que reúne estiverem.
 
 Capacidades: um ataque pode oferecer um serviço a outros (`provides=("isolate_updates",)`). Quem
 precisa pede ao catálogo (provider), e não a um módulo pelo nome; sem fornecedor, segue sem ele.
@@ -131,6 +135,11 @@ class Component:
     @property
     def is_core(self) -> bool:
         return self.origin == CORE
+
+    @property
+    def combines(self) -> tuple:
+        """Ataques que este registro reúne numa execução só (vazio para um ataque de verdade)."""
+        return tuple(self.extra.get("combines") or ())
 
     def param(self, key: str) -> Param | None:
         return next((p for p in self.params if p.key == key), None)
@@ -368,7 +377,14 @@ def disabled() -> dict[str, list[str]]:
 
 
 def is_enabled(kind: str, name: str) -> bool:
-    return name not in disabled().get(kind, [])
+    return not _turned_off(kind, name)
+
+
+def _turned_off(kind: str, name: str) -> list[str]:
+    """O próprio componente ou, numa combinação, os ataques dela que estão desligados."""
+    comp = _REGISTRY[kind].get(name)
+    names = (name, *comp.combines) if comp is not None else (name,)
+    return [n for n in names if n in disabled().get(kind, [])]
 
 
 def set_enabled(kind: str, name: str, enabled: bool) -> None:
@@ -394,7 +410,7 @@ def _listing(kind: str, include_disabled: bool) -> dict[str, Component]:
     """Núcleo na ordem de registro, depois as extensões na ordem em que foram carregadas."""
     ensure_loaded()
     comps = sorted(_REGISTRY[kind].values(), key=lambda c: not c.is_core)
-    return {c.name: c for c in comps if include_disabled or is_enabled(kind, c.name)}
+    return {c.name: c for c in comps if not c.combines and (include_disabled or is_enabled(kind, c.name))}
 
 
 def attacks(include_disabled: bool = False) -> dict[str, Component]:
@@ -413,12 +429,19 @@ def datasets(include_disabled: bool = False) -> dict[str, Component]:
     return _listing("dataset", include_disabled)
 
 
+def find(kind: str, name: str | None) -> Component | None:
+    """Componente pelo nome, ligado ou não, combinações incluídas; None se não existe."""
+    ensure_loaded()
+    return _REGISTRY[kind].get(name)
+
+
 def get(kind: str, name: str) -> Component:
     ensure_loaded()
     what = KIND_PT[kind]
     if name in _REGISTRY[kind]:
-        if not is_enabled(kind, name):
-            raise ValueError(f"{what} {name} está desligado(a): religue em Ataques e defesas disponíveis, na "
+        off = _turned_off(kind, name)
+        if off:
+            raise ValueError(f"{what} {', '.join(off)} está desligado(a): religue em Ataques e defesas disponíveis, na "
                              f"interface, ou edite {disabled_file().name}")
         return _REGISTRY[kind][name]
     known = ", ".join(sorted(_listing(kind, False))) or "nenhum"
@@ -431,9 +454,17 @@ def provider(capability: str) -> Component | None:
 
 
 def interface_of(comp: Component | None):
-    """Módulo de painéis do componente (chave `interface` do registro), importado só pela interface."""
+    """Painéis do componente (chave `interface` do registro), importados só pela interface.
+
+    "pacote.modulo" devolve o módulo; "pacote.modulo:OBJETO", um objeto dele com os mesmos ganchos
+    (vários ataques com painéis parecidos no mesmo arquivo).
+    """
     ref = comp.extra.get("interface") if comp is not None else None
-    return importlib.import_module(ref) if ref else None
+    if not ref:
+        return None
+    module, _, obj = ref.partition(":")
+    mod = importlib.import_module(module)
+    return getattr(mod, obj) if obj else mod
 
 
 def analysis_hooks(hook: str) -> list[Callable]:
@@ -443,7 +474,8 @@ def analysis_hooks(hook: str) -> list[Callable]:
     a cópia versionada guarda no lugar dos .npz pesados; figures(pasta das execuções, pasta das
     figuras) -> [arquivos], as figuras do ataque para o texto.
     """
-    mods = [importlib.import_module(c.extra["analysis"]) for c in attacks().values() if c.extra.get("analysis")]
+    refs = dict.fromkeys(c.extra["analysis"] for c in attacks().values() if c.extra.get("analysis"))
+    mods = [importlib.import_module(ref) for ref in refs]  # módulo comum a dois ataques: uma vez só
     return [getattr(m, hook) for m in mods if hasattr(m, hook)]
 
 

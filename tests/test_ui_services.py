@@ -11,8 +11,8 @@ from ui import services as svc
 def test_all_presets_load_and_validate():
     presets = svc.list_presets()
     assert next(iter(presets)) == "controlled_baseline"  # os do núcleo vêm antes dos das extensões
-    assert {"paper_replication", "controlled_inversion_individual", "vitrine_model_inversion", "vitrine_mi_dp",
-            "vitrine_mi_secure_agg"} <= set(presets)
+    assert {"controlled_inversion_individual", *(f"vitrine_{a}{s}" for a in ("loss_based", "naive")
+                                                 for s in ("", "_dp", "_secure_agg"))} <= set(presets)
     for name in presets:
         cfg = svc.load_preset(name)
         errors, _ = svc.validate_config(cfg)
@@ -33,19 +33,24 @@ def test_apply_form_overrides_and_keeps_rest():
 
 
 def test_apply_form_inversion_fields():
-    base = svc.load_preset("paper_replication")
-    cfg = svc.apply_form(base, {"attack": "model_inversion", "attack_params": {
-        "target_client": 2, "methods": ["loss"], "target_classes": [1, 3],
-        "loss_params.iterations": 50, "naive_params.max_iterations": 50}})
+    base = svc.load_preset("vitrine_loss_based")
+    cfg = svc.apply_form(base, {"attack": "loss_based", "attack_params": {
+        "target_client": 2, "target_classes": [1, 3], "iterations": 50}})
     atk = cfg["attack"]
-    assert atk["target_client"] == 2 and atk["methods"] == ["loss"]
+    assert atk["target_client"] == 2 and atk["iterations"] == 50
     assert atk["target_classes"] == [1, 3]
-    assert atk["loss_params"]["iterations"] == 50 and atk["naive_params"]["max_iterations"] == 50
     # chaves do bloco que o formulário não mandou continuam (mesmo componente)
     assert atk["regime"] == base["attack"]["regime"] == "individual"
     # classes vazias: parâmetro opcional sai do bloco
-    assert "target_classes" not in svc.apply_form(cfg, {"attack": "model_inversion",
+    assert "target_classes" not in svc.apply_form(cfg, {"attack": "loss_based",
                                                         "attack_params": {"target_classes": []}})["attack"]
+    # trocar de ataque recomeça o bloco: as opções de um não passam para o outro
+    assert svc.apply_form(cfg, {"attack": "naive", "attack_params": {"max_iterations": 50}})["attack"] == \
+        {"name": "naive", "max_iterations": 50}
+    # as opções que os dois registros aninham para as suítes continuam aceitas
+    both = svc.apply_form(svc.load_preset("paper_replication"), {"attack": "model_inversion", "attack_params": {
+        "loss_params.iterations": 50, "naive_params.max_iterations": 60}})["attack"]
+    assert both["loss_params"]["iterations"] == 50 and both["naive_params"]["max_iterations"] == 60
     assert svc.apply_form(base, {"attack": "none"})["attack"] == {"name": "none"}
 
 
@@ -55,8 +60,9 @@ def test_apply_form_inversion_fields():
         ({"num_clients": 1}, "ao menos 2"),
         ({"participation": "random", "subset_size": 9, "num_clients": 5}, "subset_size"),
         ({"defense": "he_ckks", "observation": "individual"}, "he_ckks"),
-        ({"attack": "model_inversion", "attack_params": {"target_client": 9}}, "target_client"),
-        ({"attack": "model_inversion", "observation": "aggregate", "attack_params": {"methods": []}}, "método"),
+        ({"attack": "loss_based", "attack_params": {"target_client": 9}}, "target_client"),
+        ({"attack": "naive", "observation": "aggregate", "attack_params": {"regime": "individual"}}, "individual"),
+        ({"attack": "model_inversion", "observation": "aggregate", "attack_params": {"methods": []}}, "attack.methods"),
         ({"attack": "ataque_inexistente"}, "desconhecido"),
     ],
 )
@@ -123,16 +129,22 @@ def test_versioned_copy_is_listed_and_results_win(tmp_path, monkeypatch):
 
 
 def test_inversion_helpers(tmp_path):
+    """Leituras por ataque: cada um só enxerga as próprias medidas e imagens."""
+    from attacks.model_inversion import analysis
+
     d = _fake_run(tmp_path, "inv", {"attack": "model_inversion",
                                     "per_class": {"3": {"loss": {"ssim": 0.2, "match_index": 4},
                                                         "naive": {"ssim": 0.1, "match_index": 4}}}},
                   with_artifacts=True)
     run = svc.load_run(d)
-    table = svc.inversion_table(run["attack"])
-    assert sorted(table["método"]) == ["loss", "naive"] and "match_index" not in table
-    imgs = svc.inversion_images(run["artifacts"], 3)
-    assert imgs["real"].shape == (28, 28) and imgs["real"].min() == 1.0
-    assert svc.inversion_images(run["artifacts"], 7)["loss"] is None
+    assert analysis.keys_of(run["attack"]) == ["loss", "naive"]
+    table = analysis.class_table(run["attack"], "naive")
+    assert table["ssim"].tolist() == [0.1] and "match_index" not in table
+    real = analysis.stack_images(run["artifacts"], [3, 7], "loss", "real")
+    assert real.shape == (2, 784) and real[0].min() == 1.0 and np.isnan(real[1]).all()
+    assert analysis.stack_images(run["artifacts"], [7], "loss") is None
+    assert analysis.iterations_of({"attack": {"max_iterations": 7}}, "naive") == 7
+    assert analysis.iterations_of({"attack": {"loss_params": {"iterations": 9}}}, "loss") == 9
 
 
 def test_load_sweep_missing_and_present(tmp_path):
