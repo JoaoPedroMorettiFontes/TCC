@@ -142,11 +142,12 @@ python scripts/demo_runs.py
 | `replication_check` | os resultados de [12] se repetem, e o que os controles dizem deles? |
 | `defesas_inversao` | qual defesa impede o loss-based e o naive, e a que custo? |
 | `lora_inversao` | o que sobra de cada um dos dois quando só os adaptadores LoRA são treinados? |
+| `conjuntos_inversao` | os resultados dos dois valem para Fashion-MNIST, KMNIST e redes maiores? |
 | `inversion_signal` | quando o loss-based e o naive revelam algo específico do cliente? |
 | `custos_defesas`, `sens_*`, `def_batch_partition`, `inversion_regimes` | extensão de isolamento: condições, defesas e custos |
 | `gi_*`, `lora_rank`, `lora_camadas`, `lora_he`, `mia_regimes` | extensão de inversão de gradientes e pertencimento |
 
-As quatro primeiras e `inversion_regimes` usam `attack.name: model_inversion`, um registro que treina uma vez e roda os dois
+As cinco primeiras e `inversion_regimes` usam `attack.name: model_inversion`, um registro que treina uma vez e roda os dois
 ataques, separados, sobre o mesmo modelo. Cada um tem as próprias colunas nos resultados.
 
 Tudo de uma vez (testes, todas as suítes, relatório, demonstrações), com modo rápido de

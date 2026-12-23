@@ -25,7 +25,7 @@ ROOT = Path(__file__).resolve().parents[1]
 import sys  # noqa: E402
 
 sys.path.insert(0, str(ROOT))
-from evaluation.suite import DEFAULT_STATS_METRICS, compare_to_reference, gain_tests, summarize  # noqa: E402
+from evaluation.suite import DEFAULT_STATS_METRICS, compare_suite, gain_tests, summarize  # noqa: E402
 from experiments import catalog  # noqa: E402
 
 # métricas exibidas na tabela de cada suite (além de n); suíte sem entrada: todas as do resumo
@@ -44,6 +44,7 @@ TABLE_METRICS = {
                           "mean_corr_class_naive_control", "gain_corr_class_naive", "mean_class_hit_naive"],
     "defesas_inversao": _INVERSION + ["eff_upload_bytes_per_client", "wall_time_s"],
     "lora_inversao": _INVERSION + ["eff_upload_bytes_per_client"],
+    "conjuntos_inversao": _INVERSION + ["mean_confidence_loss", "mean_confidence_naive"],
     "inversion_regimes": ["mean_ssim_loss", "mean_ssim_loss_control", "gain_ssim_loss",
                           "gain_psnr_loss", "mean_ssim_naive", "mean_ssim_naive_control", "gain_ssim_naive",
                           "recovery_rel_l2_post", "P_rank"],
@@ -262,6 +263,47 @@ def fig_inversion(df, order, out, name, title):
     fig.suptitle(title)
     fig.tight_layout()
     fig.savefig(out / f"{name}.png", dpi=140)
+    plt.close(fig)
+
+
+DATASETS = (("mnist", "MNIST"), ("fashion_mnist", "Fashion-MNIST"), ("kmnist", "KMNIST"))
+VARIANTS = (("mlp10", "10\nneurônios"), ("mlp100", "100\nneurônios"), ("cnn", "CNN"),
+            ("mlp10_dp", "10 neur.\n+ ruído"), ("mlp100_dp", "100 neur.\n+ ruído"),
+            ("mlp10_forte", "10 neur.\nloss-based\nmais forte"))
+
+
+def fig_datasets(df, out):
+    """Uma coluna por conjunto; linhas: correlação do loss-based, do naive (com controle) e acurácia."""
+    fig, axes = plt.subplots(3, len(DATASETS), figsize=(15, 9), sharex=True, sharey="row")
+    x = np.arange(len(VARIANTS))
+
+    def points(ax, ds, col, shift, **style):
+        stats = [_med_iqr(df, f"{ds}_{v}", col) if df.loc[df["condition"] == f"{ds}_{v}", col].notna().any()
+                 else (np.nan, 0.0, 0.0) for v, _ in VARIANTS]
+        ax.errorbar(x + shift, [s[0] for s in stats], ms=6, capsize=2, lw=1.2, ls="none",
+                    yerr=np.array([[s[1] for s in stats], [s[2] for s in stats]]), **style)
+
+    for col, (ds, title) in enumerate(DATASETS):
+        for row, (key, label, color) in enumerate(INVERSIONS):
+            ax = axes[row, col]
+            points(ax, ds, f"mean_corr_class_{key}", -0.1, marker="o", color=color, label=label)
+            points(ax, ds, f"mean_corr_class_{key}_control", 0.1, marker="D", color=CONTROL_GRAY,
+                   label="controle: modelo global")
+            ax.axhline(0, color="k", ls=":", lw=1, label="imagem em branco")
+        points(axes[2, col], ds, "final_accuracy", 0, marker="o", color="#2c3e50")
+        axes[0, col].set_title(title)
+        axes[2, col].set_xticks(x, [name for _, name in VARIANTS], fontsize=7.5)
+    for row, name in enumerate(("Loss-based:\ncorrelação com a classe", "Naive:\ncorrelação com a classe",
+                                "Acurácia no teste")):
+        axes[row, 0].set_ylabel(name)
+    axes[2, 0].set_ylim(0, 1)
+    for row in (0, 1):
+        axes[row, 0].legend(fontsize=8)
+    for ax in axes.flat:
+        ax.grid(axis="y", alpha=0.25)
+        ax.spines[["top", "right"]].set_visible(False)
+    fig.tight_layout()
+    fig.savefig(out / "conjuntos_inversao.png", dpi=140)
     plt.close(fig)
 
 
@@ -504,7 +546,7 @@ def main(argv=None) -> int:
         # estatística recalculada de rows.csv: todas as suites com a mesma correção (Holm)
         if suite.get("reference"):
             metrics = suite.get("metrics") or DEFAULT_STATS_METRICS
-            stats = compare_to_reference(df, suite["reference"], metrics)
+            stats = compare_suite(df, suite, metrics)
             if write_back:
                 stats.to_csv(d / "stats.csv", index=False)
         else:
@@ -523,6 +565,8 @@ def main(argv=None) -> int:
             fig_inversion(df, order, out, name, "Inversão de modelo sob cada defesa")
         elif name == "lora_inversao":
             fig_inversion(df, order, out, name, "Inversão de modelo com adaptadores LoRA de posto r")
+        elif name == "conjuntos_inversao":
+            fig_datasets(df, out)
         elif name in ("inversion_regimes", "inversion_signal"):
             boxplot(df, order, "gain_ssim_loss", out / f"{name}_gain_ssim_loss.png",
                     "Ganho de SSIM do loss-based sobre o controle (modelo global)", "SSIM ataque - controle")

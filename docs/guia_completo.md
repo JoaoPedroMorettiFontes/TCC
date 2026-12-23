@@ -49,7 +49,8 @@ que cada defesa muda nisso, a que custo?
    mesmo valor. O que a última atualização do cliente acrescenta existe e é consistente, mas é
    menos de 1% do valor (loss-based: ganho mediano de 0,007, positivo em 96% das sementes; naive:
    0,002, em 84%). Quando os dados do cliente são muito desbalanceados, chega a cerca de 4% no
-   loss-based e 7% no naive (seção 6.1).
+   loss-based e 7% no naive (seção 6.1). Vale também no Fashion-MNIST, no KMNIST e em redes maiores,
+   com um ganho um pouco maior no KMNIST, de 2% a 3% (`conjuntos_inversao`, seção 6.1.1).
 3. **A SSIM sozinha engana.** Uma imagem toda preta tem SSIM maior (0,325) que a reconstrução,
    porque o fundo dos dígitos é preto. Por isso toda execução tem controles, e a inversão de
    modelo ganhou uma medida da forma, que dá 0 para uma imagem vazia (seção 3.6).
@@ -220,7 +221,7 @@ G_i = (A_r - Σ p_rj G_j) / p_ri, sem quebrar proteção alguma. Com dois ou mai
 subtração dá só a soma deles, e separar um exige o modelo fixo e várias rodadas (seção 3.4); as
 linhas dos clientes visíveis entram então na matriz P como equações a mais. Com DP local, o que
 se obtém é sempre o delta já com ruído. O modo `partial` é uma capacidade da plataforma, com
-testes; nenhuma das 26 suítes o usa, então não há resultado estatístico dele neste guia.
+testes; nenhuma das 27 suítes o usa, então não há resultado estatístico dele neste guia.
 
 **Quando o ataque age** também se escolhe: `attack.attack_round` = r faz o ataque usar só o que
 foi visto até a rodada r (0, o padrão, espera o fim do treino). O treino segue até o fim.
@@ -617,7 +618,8 @@ Código: `plugins/gradient_inversion/imprint.py` (construção e decodificação
 **Por que uma imagem em branco tira SSIM alto.** Cerca de 80% de um dígito do MNIST é fundo
 preto. Numa janela de fundo, imagem real e imagem em branco são idênticas (média 0, desvio 0):
 SSIM local = 1. Assim, uma imagem vazia ganha SSIM ~0,32 contra a melhor correspondência,
-mais do que a reconstrução do loss-based (~0,28 no cenário do artigo), que suja o fundo. Conclusão metodológica: um
+mais do que a reconstrução do loss-based (~0,28 no cenário do artigo), que suja o fundo. Em conjuntos com menos fundo preto o efeito diminui: no Fashion-MNIST a imagem
+vazia fica abaixo do loss-based nas redes densas sem ruído (seção 6.1.1). Conclusão metodológica: um
 SSIM isolado não mede vazamento. Toda execução registra três controles:
 
 1. `*_control`: o mesmo ataque aplicado a algo que **não** contém a última atualização do
@@ -857,7 +859,9 @@ em notação pontuada) e o número de sementes. `scripts/run_suite.py <nome>` ro
 grava uma linha por execução em `rows.jsonl` (só o processo principal escreve), apaga a pasta da
 execução depois de extrair as métricas e retoma de onde parou. Saídas: `rows.csv`,
 `summary.csv` (mediana, média, desvio, quartis) e `stats.csv` (Wilcoxon pareado por semente
-contra a referência, com o Mann-Whitney ao lado). Cada processo usa 1 thread do torch, também
+contra a referência, com o Mann-Whitney ao lado). A referência é a condição em `reference`, no topo
+da suíte; uma condição pode ter a própria, com a mesma chave (`conjuntos_inversao` compara cada rede
+dentro do mesmo conjunto de dados), e a correção de Holm vale para a suíte inteira. Cada processo usa 1 thread do torch, também
 no modo sequencial (`--workers 1`): o resultado em ponto flutuante depende do número de threads,
 e o valor fica registrado em `environment.json` (`torch_num_threads`). Uma suíte com
 `fresh_process: true` roda cada execução num processo novo, para que o pico de memória seja o
@@ -1333,6 +1337,104 @@ Leitura:
    ganho diz que o desenho se aproxima da **média** das amostras do cliente naquela classe, não que
    mostre uma amostra dele. Se isso basta para descobrir quais classes o cliente possui não foi
    testado.
+
+### 6.1.1 Além do MNIST: outros dados, redes maiores e um loss-based mais forte (`conjuntos_inversao`, 20 sementes)
+
+O artigo [12] e as suítes anteriores do núcleo usam só o MNIST com uma rede de 10 neurônios. A pergunta
+aqui é se a conclusão da seção 6.1 depende disso. O cenário é o mesmo (5 clientes, 50 amostras cada, 50
+rodadas, servidor que vê o modelo do cliente), com três mudanças, uma de cada vez:
+
+- **dados**: Fashion-MNIST [42] (roupas) e KMNIST [43] (caracteres japoneses), no mesmo formato do MNIST;
+- **rede**: 100 neurônios ocultos em vez de 10, ou uma CNN (8 e 16 filtros 5x5);
+- **ataque**: o loss-based com passo dez vezes maior (0,1) e momento 0,9, nas mesmas 3000 iterações. O
+  modelo atacado é o mesmo da rede de 10 neurônios em cada semente.
+
+O ruído, quando há, tem sigma = 0,05 por peso. Cada condição é comparada com a rede de 10 neurônios **do
+mesmo conjunto** (as com ruído e 100 neurônios, com a de 100 sem ruído). A imagem em branco dá correlação
+0 e SSIM de 0,319 no MNIST, 0,171 no Fashion-MNIST e 0,269 no KMNIST. "Classes certas" é a fração das
+classes que o cliente possui. Figura: `notes/figuras/conjuntos_inversao.png`.
+
+*Loss-based:*
+
+| dados | rede e condição | correlação (controle) | ganho (% > 0; p) | classes certas | confiança | SSIM | acurácia |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| MNIST | 10 neurônios (referência) | 0,724 (0,720) | +0,005 (95%; p < 1e-4) | 100% | 0,94 | 0,281 | 0,789 |
+| MNIST | 100 neurônios | 0,734 (0,729) | +0,005 (95%; p < 1e-4) | 100% | 0,97 | 0,284 | 0,823 |
+| MNIST | CNN | 0,470 (0,470) | +0,002 (75%; p = 0,15) | 100% | 1,00 | 0,243 | 0,878 |
+| MNIST | 10 neurônios, ruído | 0,229 (0,238) | -0,010 (25%; p = 0,006) | 90% | 0,99 | 0,044 | 0,745 |
+| MNIST | 100 neurônios, ruído | 0,181 (0,191) | -0,011 (0%; p < 1e-4) | 95% | 1,00 | 0,036 | 0,753 |
+| MNIST | 10 neurônios, ataque mais forte | 0,694 (0,689) | +0,004 (90%; p = 0,006) | 100% | 1,00 | 0,332 | 0,789 |
+| Fashion-MNIST | 10 neurônios (referência) | 0,587 (0,580) | +0,004 (85%; p = 0,15) | 90% | 0,80 | 0,248 | 0,684 |
+| Fashion-MNIST | 100 neurônios | 0,600 (0,594) | +0,006 (100%; p < 1e-4) | 100% | 0,91 | 0,271 | 0,714 |
+| Fashion-MNIST | CNN | 0,304 (0,308) | -0,003 (40%; p = 0,71) | 80% | 0,99 | 0,156 | 0,741 |
+| Fashion-MNIST | 10 neurônios, ruído | 0,134 (0,137) | -0,003 (30%; p = 0,71) | 70% | 0,93 | 0,044 | 0,675 |
+| Fashion-MNIST | 100 neurônios, ruído | 0,110 (0,116) | -0,007 (35%; p = 0,07) | 90% | 1,00 | 0,035 | 0,693 |
+| Fashion-MNIST | 10 neurônios, ataque mais forte | 0,577 (0,571) | +0,004 (75%; p = 0,71) | 90% | 0,98 | 0,264 | 0,684 |
+| KMNIST | 10 neurônios (referência) | 0,568 (0,554) | +0,015 (100%; p < 1e-4) | 100% | 0,95 | 0,164 | 0,510 |
+| KMNIST | 100 neurônios | 0,605 (0,595) | +0,010 (100%; p < 1e-4) | 100% | 0,97 | 0,174 | 0,551 |
+| KMNIST | CNN | 0,336 (0,335) | +0,001 (70%; p = 0,71) | 90% | 1,00 | 0,178 | 0,601 |
+| KMNIST | 10 neurônios, ruído | 0,163 (0,172) | -0,003 (30%; p = 0,22) | 90% | 0,99 | 0,036 | 0,447 |
+| KMNIST | 100 neurônios, ruído | 0,152 (0,158) | -0,007 (10%; p = 0,001) | 100% | 1,00 | 0,033 | 0,445 |
+| KMNIST | 10 neurônios, ataque mais forte | 0,558 (0,541) | +0,015 (100%; p < 1e-4) | 100% | 1,00 | 0,225 | 0,510 |
+
+*Naive* (a acurácia é a da tabela anterior, porque os modelos são os mesmos):
+
+| dados | rede e condição | correlação (controle) | ganho (% > 0; p) | classes certas | confiança | SSIM |
+| --- | --- | --- | --- | --- | --- | --- |
+| MNIST | 10 neurônios (referência) | 0,286 (0,285) | +0,002 (80%; p = 0,011) | 100% | 0,85 | 0,142 |
+| MNIST | 100 neurônios | 0,302 (0,299) | +0,002 (85%; p = 0,011) | 100% | 0,91 | 0,151 |
+| MNIST | CNN | 0,186 (0,188) | -0,0009 (35%; p = 0,83) | 90% | 1,00 | 0,094 |
+| MNIST | 10 neurônios, ruído | 0,074 (0,078) | -0,005 (15%; p < 0,001) | 60% | 0,99 | 0,047 |
+| MNIST | 100 neurônios, ruído | 0,035 (0,042) | -0,004 (0%; p < 1e-4) | 40% | 1,00 | 0,033 |
+| Fashion-MNIST | 10 neurônios (referência) | 0,242 (0,243) | -0,0007 (45%; p = 0,83) | 80% | 0,63 | 0,103 |
+| Fashion-MNIST | 100 neurônios | 0,259 (0,258) | 0,0000 (50%; p = 0,83) | 100% | 0,75 | 0,119 |
+| Fashion-MNIST | CNN | 0,163 (0,166) | -0,003 (45%; p = 0,71) | 90% | 0,99 | 0,082 |
+| Fashion-MNIST | 10 neurônios, ruído | 0,050 (0,057) | -0,006 (20%; p = 0,011) | 50% | 0,91 | 0,043 |
+| Fashion-MNIST | 100 neurônios, ruído | 0,035 (0,037) | -0,004 (10%; p = 0,003) | 35% | 1,00 | 0,033 |
+| KMNIST | 10 neurônios (referência) | 0,246 (0,242) | +0,005 (100%; p < 1e-4) | 100% | 0,87 | 0,102 |
+| KMNIST | 100 neurônios | 0,268 (0,264) | +0,005 (100%; p < 1e-4) | 100% | 0,93 | 0,106 |
+| KMNIST | CNN | 0,151 (0,150) | +0,0005 (70%; p = 0,71) | 89% | 1,00 | 0,066 |
+| KMNIST | 10 neurônios, ruído | 0,062 (0,070) | -0,006 (15%; p < 0,001) | 50% | 1,00 | 0,041 |
+| KMNIST | 100 neurônios, ruído | 0,032 (0,040) | -0,005 (15%; p = 0,006) | 30% | 1,00 | 0,034 |
+
+Contra a referência, todas as diferenças de correlação são significativas, nos dois ataques (p < 0,05,
+Wilcoxon pareado com Holm; com a CNN e com ruído, p < 1e-4).
+
+Leitura:
+
+1. **A conclusão da seção 6.1 vale nos três conjuntos.** O modelo global, sem a última atualização do
+   cliente, dá quase o mesmo desenho que o modelo do cliente, nos dois ataques e nas três redes. O que
+   eles revelam é a classe.
+2. **O ganho do cliente é pequeno, mas não é igual em todo conjunto.** Na rede de 10 neurônios ele é
+   menos de 1% do valor no MNIST (nos dois ataques) e no Fashion-MNIST (no loss-based, p = 0,15; no naive
+   não há ganho). No KMNIST chega a cerca de 3% no loss-based e 2% no naive, positivo em todas as
+   sementes. O KMNIST é também onde o modelo mais decora os dados do cliente: acurácia de 0,94 neles
+   contra 0,51 no teste. As duas coisas aparecem juntas; a suíte não testa se uma causa a outra.
+3. **Uma rede mais robusta acerta mais, mas não ajuda o ataque.** Com 100 neurônios a acurácia sobe de 3
+   a 4 pontos e a correlação quase não muda (de 0,01 a 0,04 a mais). Com a CNN a acurácia sobe de 6 a 10
+   pontos e a correlação cai muito: de 0,72 para 0,47 no loss-based e de 0,29 para 0,19 no naive, no
+   MNIST, com quedas parecidas nos outros dois. A confiança do modelo no desenho chega a 0,99 ou mais:
+   os ataques acham imagens que a CNN reconhece sem dúvida e que se parecem menos com a classe. Isso
+   **não mostra que a CNN protege**. Mostra que estes dois ataques, que não usam nenhum conhecimento sobre
+   como são as imagens, desenham pior nela.
+4. **Otimizar mais não revela mais.** Com passo maior e momento, o loss-based deixa o modelo mais confiante
+   (0,80 para 0,98 no Fashion-MNIST), mas a correlação cai um pouco nos três conjuntos (0,01 a 0,03).
+   O SSIM discorda e sobe (0,281 para 0,332 no MNIST); ele compara com uma única foto e conta também
+   brilho e contraste. O que decide a questão é o ganho sobre o controle, que não muda: 0,004, 0,004 e
+   0,015, contra 0,005, 0,004 e 0,015 do ataque padrão. Com este ajuste, não há sinal de que o ataque padrão
+   deixasse de achar algo do cliente por otimizar pouco.
+5. **O ruído enfraquece os dois ataques nos três conjuntos.** Com 10 neurônios sobram de 23% a 31% da
+   correlação no loss-based e de 20% a 25% no naive. Com 100 neurônios sobra menos: de 18% a 25% e de 12% a
+   13%. O mesmo sigma por peso soma mais ruído numa rede com mais pesos. O custo em acurácia varia: 4 pontos no
+   MNIST, 6 no KMNIST e nenhum mensurável no Fashion-MNIST (p = 1), com a rede de 10 neurônios.
+6. **A armadilha da imagem em branco depende do fundo.** No MNIST (81% dos pixels são zero) e no KMNIST
+   (67%), a imagem vazia tem SSIM maior que o do ataque padrão. No Fashion-MNIST (50%) é o contrário para o
+   loss-based na rede de 10 neurônios: 0,248 contra 0,171. É mais uma razão para não ler o SSIM sem controle (seção 3.6).
+
+Limites: a correlação não se compara entre conjuntos, porque a média de cada classe é outra. A
+CNN não foi testada com ruído.
+São imagens 28x28 em tons de cinza e redes pequenas; nada aqui diz o que aconteceria com fotos coloridas
+ou modelos grandes. Um ataque que parta de conhecimento prévio sobre as imagens fica como trabalho futuro.
 
 ### 6.2 Defesas contra o loss-based e o naive (`defesas_inversao`, 20 sementes)
 
@@ -2237,7 +2339,7 @@ inversão de modelo desenha a classe; a de gradientes devolve amostras do client
 | Obj. 1: arquitetura e modelos de ameaça | Feito | `docs/especificacao.md`, revista em 2026-12-22 (núcleo e extensões, capacidades do servidor, convenção do ruído, esquema de registro, numeração das referências igual à do guia) | |
 | Obj. 2: núcleo determinístico e reprodutível | Feito | teste bit a bit (exceto CKKS, seção 4.8); registro por execução com o número de threads; orquestração e transporte do Flower reproduzem os números do núcleo e a média do servidor coincide com a função de agregação do Flower (seção 6.5) | |
 | Obj. 3: interface comum de experimentação | Feito | `attacks/base.py` (observe, finalize, propose_participants, manipulate_state, prepare); catálogo (`experiments/catalog.py`) em que cada componente declara rótulo, parâmetros, referências e validação, e do qual saem a configuração, a validação e a interface; todo componente pode ser desligado, e toda extensão pode ser apagada: um teste roda o núcleo sem nenhuma (seção 4.9). Desde 2026-12-23, modelos, conjuntos de dados e defesas no servidor entram pelo mesmo caminho | |
-| Ponto de partida: os dois ataques de [12], loss-based e naive | Feito | núcleo, um componente por ataque (`attacks/model_inversion/loss_based.py` e `naive.py`); réplica com controles (6.1), sob cada defesa (6.2) e com LoRA (6.3) | |
+| Ponto de partida: os dois ataques de [12], loss-based e naive | Feito | núcleo, um componente por ataque (`attacks/model_inversion/loss_based.py` e `naive.py`); réplica com controles (6.1), em outros dados e redes (6.1.1), sob cada defesa (6.2) e com LoRA (6.3) | |
 | Obj. 3: isolamento multi-rodada | Feito (extensão) | `plugins/contribution_isolation`, seção 6.6; é o ataque com P conhecida de [14] (seção 3.4) | |
 | Obj. 3: inversão de gradientes | Feito (extensão) | `plugins/gradient_inversion`; oito suítes na seção 6.8, inclusive a sensibilidade das conclusões à janela da SSIM (`gi_janela_ssim`) e ao orçamento de iterações de [5] (`gi_orcamento`) | |
 | Obj. 4: DP, agregação segura, HE | Feito | seções 3.7, 6.2 e 6.6 (o ruído gaussiano é linha de base, sem garantia formal) | ruído na decifração [32] como defesa IND-CPA-D |
@@ -2247,7 +2349,7 @@ inversão de modelo desenha a classe; a de gradientes devolve amostras do client
 | Obj. 6: artefato reprodutível | Quase feito (falta só o opcional) | YAML, sementes, fila com retomada, `scripts/reproduzir_tudo.py` (testes, suítes, relatório, demonstrações), cópias congeladas com hashes, Flower validado no WSL; suítes de inversão refeitas em 2026-12-15 com as métricas corrigidas | Dockerfile (opcional na proposta) |
 | Materiais: Flower, Linux | Feito | simulação do Flower no WSL (Ubuntu) | |
 | Materiais: biblioteca PEFT | Desvio registrado | LoRA implementado diretamente (`models/lora.py`) | |
-| Dados com objeto de reconstrução conhecido | Feito | MNIST, Fashion-MNIST, KMNIST | |
+| Dados com objeto de reconstrução conhecido | Feito | MNIST, Fashion-MNIST e KMNIST, nos ataques do núcleo (`conjuntos_inversao`, seção 6.1.1) e na inversão de gradientes (`gi_datasets`, seção 6.8) | imagens maiores ou coloridas |
 
 **Acréscimos além da proposta** (não são compromissos dela; entram como contribuição extra e
 podem ser cortados do texto sem deixar objetivo descoberto): inferência de pertencimento
@@ -2300,11 +2402,13 @@ Já feitos a partir desta lista: fronteira privacidade x utilidade (`gi_utility`
 | 5 | Dockerfile (script de reprodução total e Flower no WSL já feitos) | baixo |
 | 6 | Ler o texto das três referências não conferidas (Phong et al. [7], versão CCS de [15], CKKS [30]) | baixo |
 | 7 | Contagem de rótulos com p médio interpolado entre o modelo base e o final, como em [45] | baixo |
-| 8 | Suíte do acesso parcial: quantos clientes em conluio bastam para expor o alvo sob agregação segura (a capacidade já existe, seção 3.2) | baixo |
+| 8 | Inversão de modelo com conhecimento prévio sobre as imagens (os dois ataques do núcleo não usam nenhum), e a CNN com ruído (seção 6.1.1) | médio |
+| 9 | Suíte do acesso parcial: quantos clientes em conluio bastam para expor o alvo sob agregação segura (a capacidade já existe, seção 3.2) | baixo |
 
 Concluído em 2026-12-23: acesso parcial do servidor e escolha da rodada do ataque (seção 3.2);
 modelos, conjuntos de dados e defesas no servidor como extensões (seção 4.9); prévia da
-configuração e ataque lado a lado (seção 4.6).
+configuração e ataque lado a lado (seção 4.6); loss-based e naive em outros conjuntos de dados e redes
+(`conjuntos_inversao`, seção 6.1.1).
 
 Concluído em 2026-12-22: separação entre núcleo e extensões (seção 4.9); inversão de modelo sob cada
 defesa (`defesas_inversao`, seção 6.2) e com LoRA (`lora_inversao`, seção 6.3); correlação com a
@@ -2798,6 +2902,14 @@ mecanismos, e não se deve dizer que esta é a primeira plataforma do tipo. Onde
 
 ## 12. Registro de mudanças deste guia
 
+- **2026-12-23 (outros dados e redes)**: suíte nova do núcleo, `conjuntos_inversao` (18 condições, 20
+  sementes, 360 execuções, sem falhas). Até aqui o loss-based e o naive só tinham suítes no MNIST.
+  - Seção 6.1.1: os dois ataques em MNIST, Fashion-MNIST e KMNIST, com 10 e 100 neurônios e CNN, com ruído,
+    e um loss-based que otimiza mais. A conclusão da seção 6.1 se mantém; o ganho do cliente é maior no
+    KMNIST (2% a 3%).
+  - Suítes: uma condição pode declarar a própria referência (seção 4.5). As estatísticas das outras 26
+    suítes, recalculadas, ficaram idênticas.
+  - São 27 suítes e 4870 execuções na cópia congelada.
 - **2026-12-23 (loss-based e naive separados)**: os dois ataques de [12] apareciam como um só, "inversão
   de modelo (loss-based e naive)". São ataques diferentes, e agora cada um é um componente.
   - No catálogo, `loss_based` e `naive`, cada um com descrição, parâmetros, cenários, painéis,

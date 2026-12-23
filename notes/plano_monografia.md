@@ -38,6 +38,7 @@ As quatro primeiras seções são o centro do capítulo (cerca de 10 páginas); 
 | Seção | Pergunta | Suítes | Figuras | Guia |
 | --- | --- | --- | --- | --- |
 | 6.1 O experimento de [12] com controles: loss-based e naive | os resultados do artigo se repetem em cada ataque? o que cada um revela: a classe ou o cliente? | replication_check, inversion_signal | replication_check, inversion_signal_*, vitrine_loss_based, vitrine_naive | 5, 6.1 |
+| 6.1 (fim) Além do MNIST | a conclusão vale para outros dados, para redes maiores e para um loss-based que otimiza mais? | conjuntos_inversao | conjuntos_inversao | 6.1.1 |
 | 6.2 Defesas contra o loss-based e o naive | esconder a atualização protege? o ruído protege? a que custo de acurácia? | defesas_inversao | defesas_inversao | 6.2 |
 | 6.3 Custos das defesas | tempo por etapa, bytes enviados e memória de cada defesa | custos_defesas, sens_he, lora_he | sens_he_*, lora_he | 6.4, 6.6, 6.9 |
 | 6.4 Ajuste fino com LoRA | o posto baixo muda o que cada ataque revela? quanto custa em acurácia? | lora_inversao | lora_inversao | 6.3 |

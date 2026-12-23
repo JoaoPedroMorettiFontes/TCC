@@ -325,7 +325,7 @@ específica dele; no regime `global`, o ganho mede o que o treino pôs no modelo
 sementes, execução paralela retomável (1 thread do PyTorch por processo), extração de métricas
 (`evaluation/suite.py`) e comparação com uma condição de referência por Wilcoxon pareado por
 semente com correção de Holm (Mann-Whitney [40] mantido em colunas `mw_*` para comparar com
-[12]); `scripts/make_report.py` gera tabelas e figuras; `scripts/run_queue.py` encadeia suítes
+[12]); uma condição pode declarar a própria referência (`reference`); `scripts/make_report.py` gera tabelas e figuras; `scripts/run_queue.py` encadeia suítes
 com retomada automática. Só o processo principal escreve em `rows.jsonl`.
 
 ### 6.2 Isolamento de contribuições (extensão `plugins/contribution_isolation`)

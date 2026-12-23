@@ -1,0 +1,80 @@
+# Loss-based e naive fora do MNIST: os resultados de [12] valem para imagens mais difíceis e redes maiores?
+# Conjuntos 28x28 com 10 classes: MNIST (dígitos), Fashion-MNIST (roupas) [42] e KMNIST (caracteres
+# cursivos japoneses) [43]. Cenário de [12]: 5 clientes x 50 amostras, 50 rodadas, modelo evoluindo,
+# servidor que vê o modelo do cliente.
+#
+# Três perguntas:
+#   1. rede: a de [12] (mlp10), uma dez vezes mais larga (mlp100) e uma convolucional (cnn);
+#   2. ruído de desvio 0,05 por peso, nas duas MLPs (_dp);
+#   3. loss-based mais forte (_forte): passo dez vezes maior e momento 0,9, com as mesmas 3000
+#      iterações. O treino é o de mlp10, então o modelo atacado é o mesmo em cada semente.
+#
+# Cada condição é comparada com a rede de [12] no MESMO conjunto (chave reference da condição). As
+# condições fashion_mnist_mlp10 e kmnist_mlp10 são comparadas com mnist_mlp10, e aí só a acurácia faz
+# sentido: a correlação usa a imagem média de cada classe, que muda de um conjunto para outro.
+name: conjuntos_inversao
+base: experiments/configs/paper_replication.yaml
+seeds: 20
+reference: mnist_mlp10
+metrics: [mean_corr_class_loss, mean_corr_class_loss_control, gain_corr_class_loss, mean_class_hit_loss,
+          mean_confidence_loss, mean_ssim_loss, mean_ssim_loss_control, gain_ssim_loss,
+          mean_corr_class_naive, mean_corr_class_naive_control, gain_corr_class_naive, mean_class_hit_naive,
+          mean_confidence_naive, mean_ssim_naive, mean_ssim_naive_control, gain_ssim_naive,
+          mean_ssim_blank, target_client_accuracy, final_accuracy, wall_time_s]
+conditions:
+  - name: mnist_mlp10
+    set: {data.dataset: mnist}
+  - name: mnist_mlp100
+    set: {data.dataset: mnist, model.hidden_dims: [100]}
+  - name: mnist_cnn
+    set: {data.dataset: mnist, model: {name: cnn, channels: [8, 16], kernel_size: 5, num_classes: 10}}
+  - name: mnist_mlp10_dp
+    set: {data.dataset: mnist, defense.dp.noise_scale: 0.05}
+  - name: mnist_mlp100_dp  # referência: a mesma rede sem ruído
+    reference: mnist_mlp100
+    set: {data.dataset: mnist, model.hidden_dims: [100], defense.dp.noise_scale: 0.05}
+  - name: mnist_mlp10_forte
+    set:
+      data.dataset: mnist
+      attack.methods: [loss]
+      attack.loss_params: {iterations: 3000, learning_rate: 0.1, momentum: 0.9}
+  - name: fashion_mnist_mlp10
+    set: {data.dataset: fashion_mnist}
+  - name: fashion_mnist_mlp100
+    reference: fashion_mnist_mlp10
+    set: {data.dataset: fashion_mnist, model.hidden_dims: [100]}
+  - name: fashion_mnist_cnn
+    reference: fashion_mnist_mlp10
+    set: {data.dataset: fashion_mnist, model: {name: cnn, channels: [8, 16], kernel_size: 5, num_classes: 10}}
+  - name: fashion_mnist_mlp10_dp
+    reference: fashion_mnist_mlp10
+    set: {data.dataset: fashion_mnist, defense.dp.noise_scale: 0.05}
+  - name: fashion_mnist_mlp100_dp  # referência: a mesma rede sem ruído
+    reference: fashion_mnist_mlp100
+    set: {data.dataset: fashion_mnist, model.hidden_dims: [100], defense.dp.noise_scale: 0.05}
+  - name: fashion_mnist_mlp10_forte
+    reference: fashion_mnist_mlp10
+    set:
+      data.dataset: fashion_mnist
+      attack.methods: [loss]
+      attack.loss_params: {iterations: 3000, learning_rate: 0.1, momentum: 0.9}
+  - name: kmnist_mlp10
+    set: {data.dataset: kmnist}
+  - name: kmnist_mlp100
+    reference: kmnist_mlp10
+    set: {data.dataset: kmnist, model.hidden_dims: [100]}
+  - name: kmnist_cnn
+    reference: kmnist_mlp10
+    set: {data.dataset: kmnist, model: {name: cnn, channels: [8, 16], kernel_size: 5, num_classes: 10}}
+  - name: kmnist_mlp10_dp
+    reference: kmnist_mlp10
+    set: {data.dataset: kmnist, defense.dp.noise_scale: 0.05}
+  - name: kmnist_mlp100_dp  # referência: a mesma rede sem ruído
+    reference: kmnist_mlp100
+    set: {data.dataset: kmnist, model.hidden_dims: [100], defense.dp.noise_scale: 0.05}
+  - name: kmnist_mlp10_forte
+    reference: kmnist_mlp10
+    set:
+      data.dataset: kmnist
+      attack.methods: [loss]
+      attack.loss_params: {iterations: 3000, learning_rate: 0.1, momentum: 0.9}

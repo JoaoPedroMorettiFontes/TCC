@@ -63,6 +63,27 @@ def test_summarize_and_compare():
     assert stats.loc["shift", "metric"] == "m" and len(stats) == 2  # ref é excluída
 
 
+def test_condition_can_have_its_own_reference():
+    from evaluation.suite import compare_suite, references
+
+    rng = np.random.default_rng(1)
+    base = {"a": 0.0, "a2": 1.0, "b": 5.0, "b2": 5.0}
+    df = pd.DataFrame([{"condition": c, "seed": s, "m": v + rng.normal(0, 0.1)}
+                       for c, v in base.items() for s in range(1, 13)])
+    suite = {"reference": "a", "conditions": [{"name": "a"}, {"name": "a2"}, {"name": "b"},
+                                              {"name": "b2", "reference": "b"}]}
+    assert references(suite) == {"a": "a", "a2": "a", "b": "a", "b2": "b"}
+    out = compare_suite(df, suite, ["m"]).set_index("condition")
+    assert dict(out["reference"]) == {"a2": "a", "b": "a", "b2": "b"}
+    assert out.loc["a2", "p_holm"] < 0.01 and out.loc["b2", "p_holm"] > 0.01  # b2 é igual à referência dela
+    from evaluation.stats import holm
+
+    assert np.allclose(out["p_holm"], holm(out["p_value"].values))  # Holm sobre a suíte toda
+    # com uma referência só, é a comparação de sempre
+    single = {"reference": "a", "conditions": [{"name": c} for c in base]}
+    pd.testing.assert_frame_equal(compare_suite(df, single, ["m"]), compare_to_reference(df, "a", ["m"]))
+
+
 def test_holm_adjustment():
     from evaluation.stats import holm
 

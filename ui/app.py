@@ -1093,12 +1093,12 @@ def _render_suites() -> None:
                      and vals.quantile(0.95) / max(vals.quantile(0.05), 1e-300) > 100)
         logy = c2.checkbox("Escala log", value=spans, key=f"suite_log::{name}::{metric}",
                            help="ligada por padrão quando a métrica cobre várias ordens de grandeza")
-        ref = spec.get("reference")
+        refs = {spec.get("reference"), *(c.get("reference") for c in spec.get("conditions") or [])} - {None}
         c3.metric("Execuções", len(rows))
         df = rows[["condition", "seed", metric]].dropna()
         if logy:
             df = df[df[metric] > 0]
-        df["referência"] = np.where(df["condition"] == ref, "referência", "condição")
+        df["referência"] = np.where(df["condition"].isin(refs), "referência", "condição")
         order = list(dict.fromkeys(df["condition"]))
         scale = alt.Scale(type="log") if logy else alt.Scale(zero=False)
         box = alt.Chart(df).mark_boxplot(extent="min-max", opacity=0.5).encode(
@@ -1138,7 +1138,8 @@ def _render_suites() -> None:
         with st.expander("Resumo por condição (mediana, média, desvio, quartis)"):
             st.dataframe(data["summary"], width="stretch")
         if not data["stats"].empty:
-            with st.expander(f"Comparação com a referência ({ref}): Wilcoxon pareado por semente, Holm; "
+            alvo = next(iter(refs)) if len(refs) == 1 else "a de cada condição, na coluna reference"
+            with st.expander(f"Comparação com a referência ({alvo}): Wilcoxon pareado por semente, Holm; "
                              "Mann-Whitney nas colunas mw_*"):
                 st.dataframe(data["stats"], width="stretch")
 

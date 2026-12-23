@@ -127,6 +127,40 @@ def gain_tests(df: pd.DataFrame, min_n: int = 3) -> pd.DataFrame:
     return out
 
 
+def references(suite: dict) -> dict[str, str]:
+    """{condição: condição de referência}. A chave `reference` de uma condição vale mais que a da suíte."""
+    return {c["name"]: c.get("reference") or suite["reference"] for c in suite["conditions"]
+            if c.get("reference") or suite.get("reference")}
+
+
+def compare_suite(df: pd.DataFrame, suite: dict, metrics: list[str], min_n: int = 3) -> pd.DataFrame:
+    """compare_to_reference para a suíte inteira, com a referência de cada condição.
+
+    Com mais de uma referência, a correção de Holm continua valendo para a suíte toda: é refeita, por
+    métrica, sobre todas as comparações.
+    """
+    by_ref: dict[str, list[str]] = {}
+    for cond, ref in references(suite).items():
+        by_ref.setdefault(ref, []).append(cond)
+    parts = [compare_to_reference(df[df["condition"].isin([ref, *conds])], ref, metrics, min_n)
+             for ref, conds in by_ref.items()]
+    parts = [p for p in parts if not p.empty]
+    if len(parts) < 2:
+        return parts[0] if parts else pd.DataFrame()
+    out = pd.concat(parts, ignore_index=True)
+    _holm_by_metric(out)
+    return out
+
+
+def _holm_by_metric(out: pd.DataFrame) -> None:
+    """Preenche p_holm e mw_p_holm: correção de Holm entre as condições, em cada métrica."""
+    out["p_holm"] = np.nan
+    out["mw_p_holm"] = np.nan
+    for _, idx in out.groupby("metric").groups.items():
+        out.loc[idx, "p_holm"] = holm(out.loc[idx, "p_value"].values)
+        out.loc[idx, "mw_p_holm"] = holm(out.loc[idx, "mw_p_value"].values)
+
+
 def compare_to_reference(
     df: pd.DataFrame, reference: str, metrics: list[str], min_n: int = 3
 ) -> pd.DataFrame:
@@ -184,9 +218,5 @@ def compare_to_reference(
     out = pd.DataFrame(rows)
     if not out.empty:
         # correção de Holm por métrica: várias condições comparadas com a mesma referência
-        out["p_holm"] = np.nan
-        out["mw_p_holm"] = np.nan
-        for metric, idx in out.groupby("metric").groups.items():
-            out.loc[idx, "p_holm"] = holm(out.loc[idx, "p_value"].values)
-            out.loc[idx, "mw_p_holm"] = holm(out.loc[idx, "mw_p_value"].values)
+        _holm_by_metric(out)
     return out

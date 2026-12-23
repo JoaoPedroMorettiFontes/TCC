@@ -30,7 +30,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from evaluation.suite import (  # noqa: E402
     DEFAULT_STATS_METRICS,
     apply_overrides,
-    compare_to_reference,
+    compare_suite,
     extract_row,
     summarize,
 )
@@ -161,9 +161,8 @@ def main(argv: list[str] | None = None) -> int:
     metrics = suite.get("metrics") or DEFAULT_STATS_METRICS
     extra = [c for c in df.columns if c.startswith("eff_")]
     summarize(df, metrics + extra).to_csv(out / "summary.csv", index=False)
-    ref = suite.get("reference")
-    if ref:
-        compare_to_reference(df, ref, metrics).to_csv(out / "stats.csv", index=False)
+    if suite.get("reference"):
+        compare_suite(df, suite, metrics).to_csv(out / "stats.csv", index=False)
     if runs_root.exists() and not any(runs_root.iterdir()):
         runs_root.rmdir()
     print(f"saídas em {out}")
