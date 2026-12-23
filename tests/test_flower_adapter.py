@@ -3,7 +3,7 @@
 A execução completa via start_simulation exige Ray (Linux/WSL; no Windows o raylet não
 inicia): ver tests/test_flower_e2e.py. Estes testes cobrem a lógica da strategy:
 seleção de participantes, agregação ponderada, modelo global fixo, observações e
-verdade fundamental, além do repasse ao ataque de isolamento.
+verdade fundamental e repasse das observações ao ataque.
 """
 
 import numpy as np
@@ -11,7 +11,6 @@ import pytest
 
 from flwr.common import FitRes, Status, Code, ndarrays_to_parameters, parameters_to_ndarrays
 
-from attacks.isolation import ContributionIsolationAttack
 from experiments.flower_adapter import RecordingFedAvg
 from federated.participant_selection import FullSelection, PairsSelection
 
@@ -94,11 +93,31 @@ def test_aggregate_fit_applies_update_when_not_fixed():
 
 
 def test_attack_receives_recorded_observations():
-    attack = ContributionIsolationAttack(target_client=0)
+    class Registra:
+        def __init__(self):
+            self.vistas = []
+
+        def observe(self, obs):
+            self.vistas.append(obs)
+
+    attack = Registra()
     strategy = make_strategy(keep_global_fixed=True, attack=attack)
     manager = MockClientManager(num_clients=2)
     strategy.configure_fit(1, strategy.current_parameters, manager)
-    results = [(MockProxy(0), make_fit_res(1.0)), (MockProxy(1), make_fit_res(2.0))]
-    strategy.aggregate_fit(1, results, [])
-    assert len(attack.rounds) == 1
-    assert attack.rounds[0][1] == {0: 0.5, 1: 0.5}
+    strategy.aggregate_fit(1, [(MockProxy(0), make_fit_res(1.0)), (MockProxy(1), make_fit_res(2.0))], [])
+    assert [o.weights for o in attack.vistas] == [{0: 0.5, 1: 0.5}]
+
+
+def test_configuracoes_nao_suportadas_sao_recusadas():
+    import yaml
+
+    from experiments import catalog
+    from experiments.flower_adapter import unsupported_settings
+
+    for nome in ("controlled_baseline", "paper_replication"):
+        cfg = yaml.safe_load(catalog.find_file(nome).read_text(encoding="utf-8"))
+        assert unsupported_settings(cfg) == []
+    cfg = {"server": {"freeze_after_round": 30}, "training": {"momentum": 0.9},
+           "defense": {"name": "he_ckks"}}
+    assert unsupported_settings(cfg) == ["server.freeze_after_round", "training.momentum",
+                                         "defense.name=he_ckks"]

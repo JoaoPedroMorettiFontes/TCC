@@ -1,8 +1,8 @@
 """Executa várias suites em sequência, com retomada automática em caso de falha.
 
 Uso:
-    python scripts/run_queue.py gi_regimes gi_capacity --root D:/tcc_results --workers 5
-    python scripts/run_queue.py --all --root D:/tcc_results
+    python scripts/run_queue.py gi_regimes gi_capacity --root results/suites --workers 5
+    python scripts/run_queue.py --all --root results/suites
 
 Cada suite roda via scripts/run_suite.py (paralela e retomável). Se um processo cair
 (por exemplo, falta de memória derrubando o pool), a suite é reiniciada até --retries
@@ -20,7 +20,9 @@ from datetime import datetime
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-SUITES_DIR = ROOT / "experiments" / "suites"
+sys.path.insert(0, str(ROOT))
+
+from experiments import catalog  # noqa: E402
 
 
 def log(path: Path, msg: str) -> None:
@@ -33,7 +35,7 @@ def log(path: Path, msg: str) -> None:
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("suites", nargs="*")
-    ap.add_argument("--all", action="store_true", help="todas as suites de experiments/suites")
+    ap.add_argument("--all", action="store_true", help="todas as suítes do núcleo e das extensões")
     ap.add_argument("--root", required=True, help="diretório de saída (uma pasta por suite)")
     ap.add_argument("--workers", type=int, default=4)
     ap.add_argument("--retries", type=int, default=3)
@@ -46,7 +48,7 @@ def main(argv: list[str] | None = None) -> int:
         while psutil.pid_exists(args.after_pid):
             time.sleep(60)
 
-    names = sorted(p.stem for p in SUITES_DIR.glob("*.yaml")) if args.all else args.suites
+    names = list(catalog.suite_files()) if args.all else args.suites
     # Nesta máquina, gstreamer_bundle.pth define PYTHONPATH (site-packages na frente) no
     # processo pai; os filhos herdariam e importariam o pathlib.py obsoleto do site-packages
     # no lugar da biblioteca padrão. Os filhos rodam sem esse PYTHONPATH.
@@ -62,7 +64,7 @@ def main(argv: list[str] | None = None) -> int:
     failed = []
     for name in names:
         cmd = [sys.executable, str(ROOT / "scripts" / "run_suite.py"),
-               str(SUITES_DIR / f"{name}.yaml"), "--out", str(root / name),
+               name, "--out", str(root / name),
                "--workers", str(args.workers)]
         if args.seeds:
             cmd += ["--seeds", str(args.seeds)]

@@ -4,11 +4,15 @@ Lista de trabalho com o registro bibliográfico e o estado de verificação de c
 A explicação de cada uma (o que é, por que é citada, onde é usada no projeto) está em
 `docs/guia_completo.md`, seção 10, com a mesma numeração [N] usada aqui.
 
-Estados: `verificada` (conferida em fonte primária ou base bibliográfica: Crossref, PMLR,
-arXiv, IACR ePrint, USENIX, NeurIPS, SBC OpenLib), `a verificar` (apenas apontada).
+Estados: `verificada` (registro bibliográfico conferido em fonte primária ou base
+bibliográfica: Crossref, PMLR, arXiv, IACR ePrint, USENIX, NeurIPS, SBC OpenLib), `a verificar`
+(apenas apontada). Se o **texto** do trabalho foi lido para conferir o que a plataforma afirma
+sobre ele, o guia (seção 10) marca a entrada com `texto conferido`; na revisão de 2026-12-15 o
+texto de todas as referências usadas no código foi conferido, exceto Phong et al. [7], a versão
+CCS de Bonawitz et al. [15] e Cheon et al. [30].
 Verificação em lote feita em 2026-11-15 (34 de 40 registros conferiam; 3 corrigidos; páginas
-não confirmadas ficam em branco). Entre parênteses: numeração na proposta (P) e na
-especificação (E).
+não confirmadas ficam em branco). Entre parênteses: numeração na proposta (P) e na versão antiga
+da especificação (E); desde 2026-12-15 a especificação usa a mesma numeração deste arquivo.
 
 ## Correções feitas em 2026-11-15
 
@@ -36,9 +40,12 @@ especificação (E).
 
 **Vazamento por gradientes e inversão**
 - [4] ZHU, L.; LIU, Z.; HAN, S. Deep Leakage from Gradients. NeurIPS 2019. arXiv:1906.08935.
-  (P2, E5) `verificada` (páginas 14774-14784 só em fonte secundária)
+  (P2, E5) `verificada` (páginas 14774-14784 só em fonte secundária). Código dos autores (MIT):
+  github.com/mit-han-lab/dlg (conferido em 2026-12-14).
 - [5] GEIPING, J.; BAUERMEISTER, H.; DRÖGE, H.; MOELLER, M. Inverting Gradients - How easy is it
-  to break privacy in federated learning? NeurIPS 2020. arXiv:2003.14053. (P3, E6) `verificada`
+  to break privacy in federated learning? NeurIPS 2020. arXiv:2003.14053. (P3, E6) `verificada`.
+  Código: github.com/JonasGeiping/invertinggradients; versão modernizada na biblioteca breaching
+  (github.com/JonasGeiping/breaching, MIT), conferidos em 2026-12-14.
 - [6] ZHAO, B.; MOPURI, K. R.; BILEN, H. iDLG: Improved Deep Leakage from Gradients.
   arXiv:2001.02610, 2020. `verificada` (preprint)
 - [7] PHONG, L. T.; AONO, Y.; HAYASHI, T.; WANG, L.; MORIAI, S. Privacy-Preserving Deep Learning
@@ -62,7 +69,8 @@ especificação (E).
 **Vazamento multi-rodada e agregação segura**
 - [13] LAM, M.; WEI, G.-Y.; BROOKS, D. et al. Gradient Disaggregation: Breaking Privacy in
   Federated Learning by Reconstructing the User Participant Matrix. ICML 2021,
-  PMLR 139:5959-5968. (E1) `verificada`
+  PMLR 139:5959-5968. (E1) `verificada`. Código citado no arXiv 2106.06089:
+  github.com/gdisag/gradient_disaggregation (conferido em 2026-12-14).
 - [14] SO, J.; ALI, R. E.; GÜLER, B.; JIAO, J.; AVESTIMEHR, A. S. Securing Secure Aggregation:
   Mitigating Multi-Round Privacy Leakage in Federated Learning. AAAI 2023, v. 37, n. 8,
   p. 9864-9873. DOI 10.1609/aaai.v37i8.26177. (E2) `verificada`
@@ -77,7 +85,8 @@ especificação (E).
   Federated Learning Is Not Private. IEEE EuroS&P 2023, p. 175-199.
   DOI 10.1109/EuroSP57164.2023.00020. `verificada` (substitui a atribuição errada de E18)
 - [18] FOWL, L.; GEIPING, J.; CZAJA, W. et al. Robbing the Fed: Directly Obtaining Private Data
-  in Federated Learning with Modified Models. ICLR 2022. arXiv:2110.13057. `verificada`
+  in Federated Learning with Modified Models. ICLR 2022. arXiv:2110.13057. `verificada`. Implementado
+  na biblioteca breaching, cujo README cita "Robbing The Fed" (conferido em 2026-12-14).
 - [19] PASQUINI, D.; FRANCATI, D.; ATENIESE, G. Eluding Secure Aggregation in Federated Learning
   via Model Inconsistency. ACM CCS 2022, p. 2429-2443. DOI 10.1145/3548606.3560557. `verificada`
 - [20] NGUYEN, T.; LAI, P.; TRAN, K. et al. Active Membership Inference Attack under Local
@@ -172,10 +181,44 @@ especificação (E).
   Learning for Classical Japanese Literature. NeurIPS 2018 Workshop on Machine Learning for
   Creativity and Design. arXiv:1812.01718, 2018 (KMNIST). `verificada`
 
-## Decisões motivadas por leituras (registrar aqui)
+**Acrescentadas na revisão de 2026-12-15**
+- [44] GENG, J.; MOU, Y.; LI, F.; LI, Q.; BEYAN, O.; DECKER, S.; RONG, C. Towards General Deep
+  Leakage in Federated Learning. arXiv:2110.09074, 2021 (v2, 2022). `verificada` (preprint).
+  Origem da contagem de rótulos repetidos pelo gradiente da última camada (seção 3.2).
+- [45] DIMITROV, D. I.; BALUNOVIĆ, M.; KONSTANTINOV, N.; VECHEV, M. Data Leakage in Federated
+  Averaging. Transactions on Machine Learning Research, 2022. arXiv:2206.12395. `verificada`.
+  Estende a contagem de rótulos a vários passos locais (seção 4.5).
+- [46] ALBRECHT, M.; CHASE, M.; CHEN, H. et al. Homomorphic Encryption Standard.
+  HomomorphicEncryption.org, 2018. `verificada`. Tabelas 1 e 2: limites do módulo para cada
+  grau do polinômio e nível de segurança (base da escolha N = 8192 com 200 bits).
+- [47] HAN, S.; BUYUKATES, B.; HU, Z. et al. FedSecurity: A Benchmark for Attacks and Defenses in
+  Federated Learning and Federated LLMs. In: KDD, 2024. p. 5070-5081. arXiv:2306.04959. `texto
+  conferido` (v5, em 2026-12-23). Plataforma mais próxima desta: ataques e defesas por configuração, sobre a
+  biblioteca FedML. Implementa três ataques de reconstrução (DLG, Inverting Gradients, revelação de
+  rótulos), mas as dez avaliações do artigo são de envenenamento e bizantinas, medidas pela
+  acurácia ou pela perda. Compara-se com Blades e FederatedScope (seção 2.1 dele).
 
+## Decisões motivadas por leituras
+
+- 2026-12-15 (revisão completa contra o texto dos artigos):
+  - isolamento com P conhecida atribuído a So et al. [14, apêndice H.2], não a Lam et al. [13],
+    que reconstroem P desconhecida; condições declaradas como as da recuperação exata e limites
+    do modelo de ameaça discutidos com Pasquini et al. [19];
+  - contagem de rótulos pelo viés da saída atribuída a [44, 45] (o iDLG [6] trata uma amostra);
+  - FedAvg-FHEMK [33] descrito como ele é (decifra a soma de todos, sem desistências) e
+    separado dos cenários com subconjunto, que modelam CKKS de chave única ou de limiar;
+  - [31, seção 4.1]: uma única decifração pode revelar a chave, então limitar a uma decifração
+    por rodada não mitiga; a correção é a de [32]; parâmetros conferidos com o padrão [46];
+  - ruído gaussiano sem corte tratado como linha de base, sem garantia formal [36, 37];
+  - diferenças do casamento em relação a [5] (cosseno por tensor, orçamento menor) e da SSIM
+    em relação à forma canônica de [39] declaradas; resultados negativos do casamento são
+    limites inferiores;
+  - fração exata ao lado da fração por SSIM no imprint [18], e verificação do modelo pelo
+    cliente registrada como contornável [18, apêndice A.7];
+  - pertencimento descrito como inspirado em Yeom et al. [23], com vantagem de oráculo.
 - 2026-11-15: cosseno como objetivo do casamento e ataque sobre vários passos locais [5];
-  regra de rótulo [6] generalizada para contagens; ataque analítico da primeira camada [7];
+  regra de rótulo pelo viés da saída generalizada para contagens (atribuída na época ao iDLG
+  [6]; corrigido em 2026-12-15: o método de contagens é de [44, 45]); ataque analítico da primeira camada [7];
   seleção por lotes fixos como defesa contra o vazamento multi-rodada [14]; hipótese de rótulos
   registrada em toda execução porque ataques dependem dela [8].
 - 2026-11-10: controles da inversão de modelo (imagem em branco, modelo global) motivados pela

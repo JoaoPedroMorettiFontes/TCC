@@ -1,0 +1,40 @@
+# Inversão de modelo quando os clientes só treinam e enviam adaptadores LoRA. Modelo-base MLP
+# 784-100-10 pré-treinado no Fashion-MNIST e congelado; ajuste fino federado no MNIST nas condições de
+# [12] (5 clientes x 50 amostras, 50 rodadas). O servidor inverte o modelo do cliente-alvo
+# (base + adaptadores). Referência: ajuste fino de todos os pesos do mesmo modelo-base (full_ft).
+# Pergunta: o gargalo de baixo posto muda o que a inversão revela sobre as classes, e quanto custa em
+# acurácia?
+name: lora_inversao
+base: experiments/configs/paper_replication.yaml
+seeds: 20
+reference: full_ft
+metrics: [mean_ssim_loss, mean_ssim_loss_control, mean_ssim_naive, mean_ssim_blank, gain_ssim_loss,
+          mean_corr_class_loss, mean_corr_class_loss_control, gain_corr_class_loss, mean_class_hit_loss,
+          mean_corr_class_naive, mean_corr_class_naive_control, gain_corr_class_naive, mean_class_hit_naive,
+          target_client_accuracy, final_accuracy, eff_upload_bytes_per_client]
+conditions:
+  - name: r1
+    set:
+      defense: {name: none}
+      model: {name: lora_mlp, input_dim: 784, hidden_dims: [100], num_classes: 10, rank: 1,
+              pretrain_dataset: fashion_mnist, pretrain_epochs: 3, pretrain_seed: 0}
+  - name: r4
+    set:
+      defense: {name: none}
+      model: {name: lora_mlp, input_dim: 784, hidden_dims: [100], num_classes: 10, rank: 4,
+              pretrain_dataset: fashion_mnist, pretrain_epochs: 3, pretrain_seed: 0}
+  - name: r16
+    set:
+      defense: {name: none}
+      model: {name: lora_mlp, input_dim: 784, hidden_dims: [100], num_classes: 10, rank: 16,
+              pretrain_dataset: fashion_mnist, pretrain_epochs: 3, pretrain_seed: 0}
+  - name: r64
+    set:
+      defense: {name: none}
+      model: {name: lora_mlp, input_dim: 784, hidden_dims: [100], num_classes: 10, rank: 64,
+              pretrain_dataset: fashion_mnist, pretrain_epochs: 3, pretrain_seed: 0}
+  - name: full_ft
+    set:
+      defense: {name: none}
+      model: {name: pretrained_mlp, input_dim: 784, hidden_dims: [100], num_classes: 10,
+              pretrain_dataset: fashion_mnist, pretrain_epochs: 3, pretrain_seed: 0}

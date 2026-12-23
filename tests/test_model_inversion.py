@@ -3,13 +3,16 @@
 import numpy as np
 import torch
 
-from attacks.gradient_inversion import (
+from attacks.model_inversion import (
     ModelInversionAttack,
     best_match_metrics,
+    class_match_metrics,
     invert_loss_based,
     invert_naive,
 )
+from attacks.visual import quantize
 from evaluation.stats import mann_whitney
+from experiments import catalog
 from experiments.runner import run_experiment
 from federated.state import clone_state, state_to_vector
 from federated.types import GroundTruth, RoundObservation
@@ -27,6 +30,16 @@ def test_loss_based_increases_target_confidence():
     x, info = invert_loss_based(model, 3, iterations=300, learning_rate=0.05)
     assert x.min() >= 0.0 and x.max() <= 1.0
     assert _confidence(model, x, 3) > base
+
+
+def test_recording_the_stages_does_not_change_the_attack():
+    model = make_model_fn("mlp", seed=0, hidden_dims=(10,))()
+    for run in (lambda **kw: invert_loss_based(model, 3, iterations=60, learning_rate=0.05, **kw)[0],
+                lambda **kw: invert_naive(model, 2, seed=5, max_iterations=60, **kw)[0]):
+        frames: list = []
+        with_stages = run(frames=frames)
+        assert np.array_equal(run(), with_stages)
+        assert len(frames) > 2 and np.array_equal(frames[-1], quantize(with_stages))
 
 
 def test_naive_monotone_and_reproducible():
@@ -48,32 +61,6 @@ def test_best_match_perfect_and_requires_reference():
     except ValueError:
         return
     raise AssertionError("deveria exigir amostras de referência")
-
-
-def test_isolation_regime_matches_individual_regime():
-    """Com modelo global fixo e posto completo, os pesos estimados coincidem nos dois regimes."""
-    model_fn = make_model_fn("mlp", seed=1, hidden_dims=(4,))
-    base = clone_state(model_fn().state_dict())
-    dim = state_to_vector(base).size
-    rng = np.random.default_rng(0)
-    G = rng.normal(scale=0.05, size=(4, dim))
-
-    ind = ModelInversionAttack(model_fn, target_client=0, regime="individual")
-    agg = ModelInversionAttack(model_fn, target_client=0, regime="aggregate")
-    for r, parts in enumerate([[0, 1], [1, 2], [2, 3], [0, 3], [0, 2], [1, 3]]):
-        w = {c: 0.5 for c in parts}
-        common = dict(
-            round_idx=r, participants=parts, weights=w, num_samples={c: 1 for c in parts},
-            aggregate_vector=sum(w[c] * G[c] for c in parts), global_state=base,
-        )
-        ind.observe(RoundObservation(mode="individual", individual_vectors={c: G[c] for c in parts}, **common))
-        agg.observe(RoundObservation(mode="aggregate", **common))
-
-    s_ind, _, regime_i, meta_i = ind._target_weights()
-    s_agg, _, regime_a, meta_a = agg._target_weights()
-    assert (regime_i, regime_a) == ("individual", "aggregate")
-    assert meta_a["global_fixed"] is True and meta_a["isolation_rank"] == 4
-    assert np.allclose(state_to_vector(s_ind), state_to_vector(s_agg), atol=1e-5)
 
 
 def test_runner_integration(tmp_path):
@@ -142,8 +129,8 @@ def test_paper_init_and_dp_absolute_and_overlap_partition():
     from defenses.dp.local_dp import LocalDPDefense
 
     m = make_model_fn("mlp", seed=0, hidden_dims=(10,), init="paper")()
-    assert float(m.net[0].bias.abs().max()) == 0.0
-    assert abs(float(m.net[0].weight.std()) - 0.01) < 2e-3
+    assert float(m.net[0].bias.detach().abs().max()) == 0.0
+    assert abs(float(m.net[0].weight.detach().std()) - 0.01) < 2e-3
 
     dp = LocalDPDefense(noise_scale=0.05, seed=0, convention="absolute")
     v, meta = dp.transform(np.zeros(20000), 0, 0)
@@ -153,3 +140,55 @@ def test_paper_init_and_dp_absolute_and_overlap_partition():
         {"partition": "random_overlap", "samples_per_client": 50}, np.zeros(1000), 5, 1
     )
     assert all(len(p) == len(set(p.tolist())) == 50 for p in parts.values())
+
+
+def _observe(attack, states, deltas=None):
+    for r, st in enumerate(states):
+        vec = {0: deltas[r]} if deltas else None
+        attack.observe(RoundObservation(mode="individual" if deltas else "aggregate", round_idx=r, participants=[0, 1],
+                                        weights={0: 0.5, 1: 0.5}, num_samples={0: 1, 1: 1}, individual_vectors=vec,
+                                        aggregate_vector=np.zeros(state_to_vector(st).size), global_state=st))
+
+
+def test_global_regime_inverts_the_model_the_server_already_has():
+    """Regime global: inverte o último modelo distribuído; o controle é o modelo inicial."""
+    model_fn = make_model_fn("mlp", seed=0, hidden_dims=(4,))
+    first, last = clone_state(model_fn().state_dict()), clone_state(model_fn().state_dict())
+    for v in last.values():
+        v += 0.5
+    attack = ModelInversionAttack(model_fn, target_client=0, regime="global")
+    attack.start_round = 1  # mesmo com aquecimento ignorado, o controle é o modelo da primeira rodada
+    _observe(attack, [first, last, last])
+    state, base, regime, _ = attack._target_weights()
+    assert regime == "global"
+    assert np.array_equal(state_to_vector(state), state_to_vector(last))
+    assert np.array_equal(state_to_vector(base), state_to_vector(first))
+    assert attack.propose_participants(3, [0, 1], []) is None and attack.live_metrics(GroundTruth()) == {}
+
+
+def test_auto_regime_without_isolation(monkeypatch):
+    """Sem extensão que isole contribuições, auto usa o delta visto em claro ou, sem ele, o modelo global."""
+    monkeypatch.setattr(catalog, "provider", lambda capability: None)
+    model_fn = make_model_fn("mlp", seed=0, hidden_dims=(4,))
+    st = clone_state(model_fn().state_dict())
+    n = state_to_vector(st).size
+    seen = ModelInversionAttack(model_fn, target_client=0)
+    _observe(seen, [st], [np.ones(n)])
+    assert seen._target_weights()[2] == "individual"
+    hidden = ModelInversionAttack(model_fn, target_client=0)
+    _observe(hidden, [st, st])
+    assert hidden._target_weights()[2] == "global"
+    forced = ModelInversionAttack(model_fn, target_client=0, regime="aggregate")
+    _observe(forced, [st, st])
+    assert "isola contribuições" in forced.finalize(None)["error"]
+
+
+def test_class_match_metrics_tell_a_digit_from_an_empty_image():
+    """A SSIM da imagem vazia é alta por causa do fundo; a correlação com a classe é 0."""
+    rng = np.random.default_rng(0)
+    means = {c: np.clip(rng.normal(0, 1, 784), 0, 1) for c in (0, 1, 2)}
+    right = class_match_metrics(0.3 * means[1] + 0.2, means, 1)  # brilho e contraste não importam
+    assert np.isclose(right["corr_class"], 1.0) and right["class_hit"] == 1.0
+    wrong = class_match_metrics(means[2], means, 1)
+    assert wrong["class_hit"] == 0.0 and wrong["corr_class"] < 0.5
+    assert class_match_metrics(np.zeros(784), means, 1) == {"corr_class": 0.0, "class_hit": 0.0}

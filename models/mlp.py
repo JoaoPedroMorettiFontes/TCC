@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-from typing import Callable
-
 import torch
 import torch.nn as nn
 
@@ -45,22 +43,3 @@ class MLP(nn.Module):
 
     def forward(self, x: torch.Tensor) -> torch.Tensor:
         return self.net(x)
-
-
-def make_model_fn(
-    name: str = "mlp", seed: int = 0, **kwargs
-) -> Callable[[], nn.Module]:
-    """Fábrica de modelos com inicialização determinística.
-
-    A semente fixa garante o mesmo ponto de partida entre clientes e entre
-    execuções; no FedAvg padrão o estado global é carregado por cima, então a
-    inicialização importa apenas para o modelo global inicial.
-    """
-
-    def _fn() -> nn.Module:
-        torch.manual_seed(seed)
-        if name == "mlp":
-            return MLP(**kwargs)
-        raise ValueError(f"modelo desconhecido: {name}")
-
-    return _fn

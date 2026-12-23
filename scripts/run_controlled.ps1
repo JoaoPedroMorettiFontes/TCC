@@ -3,12 +3,12 @@
 $ErrorActionPreference = "Stop"
 
 $configs = @(
-    "experiments/configs/controlled_baseline.yaml",
-    "experiments/configs/controlled_isolation_random.yaml",
-    "experiments/configs/controlled_isolation_active.yaml",
-    "experiments/configs/controlled_isolation_full_negative.yaml",
-    "experiments/configs/controlled_isolation_dp.yaml",
-    "experiments/configs/controlled_isolation_he.yaml"
+    "controlled_baseline",
+    "controlled_isolation_random",
+    "controlled_isolation_active",
+    "controlled_isolation_full_negative",
+    "controlled_isolation_dp",
+    "controlled_isolation_he"
 )
 
 foreach ($cfg in $configs) {

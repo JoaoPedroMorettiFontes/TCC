@@ -10,6 +10,8 @@ reference: base
 metrics: [mean_ssim_loss, mean_ssim_loss_control, gain_ssim_loss,
           mean_psnr_loss, mean_psnr_loss_control, gain_psnr_loss, gain_mse_loss,
           mean_ssim_naive, gain_ssim_naive, mean_confidence_loss,
+          mean_corr_class_loss, mean_corr_class_loss_control, gain_corr_class_loss, mean_class_hit_loss,
+          mean_corr_class_naive, mean_corr_class_naive_control, gain_corr_class_naive, mean_class_hit_naive,
           mean_confidence_loss_control, target_client_accuracy, final_accuracy]
 conditions:
   - {name: base, set: {}}

@@ -1,0 +1,79 @@
+{
+  "run": {
+    "name": "vitrine_isolation",
+    "seed": 42,
+    "rounds": 42,
+    "wall_time_s": 38.528452200000174,
+    "run_dir": "resultados_vitrine/20261215_160000__vitrine_isolation__seed42"
+  },
+  "final": {
+    "accuracy": 0.847,
+    "loss": 0.5272533615112305,
+    "num_samples": 10000,
+    "client_accuracy": {
+      "0": 1.0,
+      "1": 1.0,
+      "2": 1.0,
+      "3": 1.0,
+      "4": 1.0
+    }
+  },
+  "defense": {
+    "name": "secure_agg"
+  },
+  "attack": {
+    "attack": "contribution_isolation",
+    "num_rounds": 12,
+    "num_clients_observed": 5,
+    "P_rank": 5,
+    "P_condition": 5.1057416359204195,
+    "full_rank": true,
+    "target_client": 0,
+    "per_client": {
+      "0": {
+        "rel_l2_post": 4.685981637202066e-13,
+        "cosine_post": 0.9999999999999998,
+        "rel_l2_pre": 4.685981637202066e-13,
+        "cosine_pre": 0.9999999999999998,
+        "contribution_rel_std": 0.0
+      },
+      "1": {
+        "rel_l2_post": 5.999967797727419e-13,
+        "cosine_post": 1.0000000000000002,
+        "rel_l2_pre": 5.999967797727419e-13,
+        "cosine_pre": 1.0000000000000002,
+        "contribution_rel_std": 0.0
+      },
+      "2": {
+        "rel_l2_post": 5.533461539838317e-13,
+        "cosine_post": 1.0,
+        "rel_l2_pre": 5.533461539838317e-13,
+        "cosine_pre": 1.0,
+        "contribution_rel_std": 0.0
+      },
+      "3": {
+        "rel_l2_post": 5.548684809630884e-13,
+        "cosine_post": 1.0,
+        "rel_l2_pre": 5.548684809630884e-13,
+        "cosine_pre": 1.0,
+        "contribution_rel_std": 0.0
+      },
+      "4": {
+        "rel_l2_post": 4.3319429873220445e-13,
+        "cosine_post": 0.9999999999999998,
+        "rel_l2_pre": 4.3319429873220445e-13,
+        "cosine_pre": 0.9999999999999998,
+        "contribution_rel_std": 0.0
+      }
+    },
+    "mean_contribution_rel_std": 0.0,
+    "mean_rel_l2_post": 5.220007754344147e-13,
+    "target_metrics": {
+      "rel_l2_post": 4.685981637202066e-13,
+      "cosine_post": 0.9999999999999998,
+      "rel_l2_pre": 4.685981637202066e-13,
+      "cosine_pre": 0.9999999999999998,
+      "contribution_rel_std": 0.0
+    }
+  }
+}

@@ -4,7 +4,8 @@
 # inversão do estado global sem o delta do cliente (_control), imagem em branco (_blank)
 # e ganho pareado (gain_*). Esses controles foram acrescentados depois de se observar que
 # o SSIM do artigo (melhor correspondência, escala 0-255) é maior para uma imagem em
-# branco do que para a reconstrução do ataque.
+# branco do que para a reconstrução do ataque. A correlação com a média da classe (corr_class) e a
+# fração de classes certas (class_hit) completam a leitura: valem 0 para a imagem em branco.
 name: replication_check
 base: experiments/configs/paper_replication.yaml
 seeds: 50
@@ -14,6 +15,8 @@ metrics: [target_client_accuracy, final_accuracy,
           mean_psnr_loss, mean_psnr_loss_control, mean_psnr_blank, gain_psnr_loss,
           mean_mse_loss, mean_mse_blank,
           mean_ssim_naive, mean_ssim_naive_control, gain_ssim_naive,
+          mean_corr_class_loss, mean_corr_class_loss_control, gain_corr_class_loss, mean_class_hit_loss,
+          mean_corr_class_naive, mean_corr_class_naive_control, gain_corr_class_naive, mean_class_hit_naive,
           mean_confidence_loss, mean_confidence_loss_control]
 conditions:
   - {name: dp0.00, set: {defense.dp.noise_scale: 0.0}}

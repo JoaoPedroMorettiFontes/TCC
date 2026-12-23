@@ -1,0 +1,25 @@
+# As três defesas da plataforma contra a inversão de modelo, nas condições de [12] (5 clientes x 50
+# amostras, 50 rodadas, modelo evoluindo). Duas entradas do atacante:
+#   individual: o modelo do cliente (global + delta visto em claro), a entrada de [12];
+#   global: o modelo global da última rodada, que o servidor tem com qualquer defesa. É o que resta a
+#   ele quando a agregação segura ou a cifra homomórfica escondem os deltas. Controle: modelo inicial.
+# Pergunta: esconder a atualização de cada cliente impede a inversão de modelo, ou só o ruído, que
+# entra no próprio modelo, a enfraquece? E a que custo de acurácia, tempo e comunicação?
+name: defesas_inversao
+base: experiments/configs/paper_replication.yaml
+seeds: 20
+reference: cliente_sem_defesa
+metrics: [mean_ssim_loss, mean_ssim_loss_control, mean_ssim_naive, mean_ssim_blank, gain_ssim_loss,
+          mean_corr_class_loss, mean_corr_class_loss_control, gain_corr_class_loss, mean_class_hit_loss,
+          mean_corr_class_naive, mean_corr_class_naive_control, gain_corr_class_naive, mean_class_hit_naive,
+          target_client_accuracy, final_accuracy,
+          wall_time_s, eff_upload_bytes_per_client]
+conditions:
+  - {name: cliente_sem_defesa, set: {defense: {name: none}}}
+  - {name: cliente_dp0.05, set: {defense.dp.noise_scale: 0.05}}
+  - {name: global_sem_defesa, set: {defense: {name: none}, attack.regime: global}}
+  - {name: global_dp0.05, set: {defense.dp.noise_scale: 0.05, attack.regime: global}}
+  - name: global_secure_agg
+    set: {defense: {name: secure_agg}, server.observation: aggregate, attack.regime: global}
+  - name: global_he_ckks
+    set: {defense: {name: he_ckks}, server.observation: aggregate, attack.regime: global}

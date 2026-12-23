@@ -1,25 +1,31 @@
 # Resultados das Etapas 4 e 5 (avaliação e sensibilidade), 2026-11-10
 
+> **Registro histórico (2026-12-15).** Este arquivo é uma nota de trabalho de uma etapa
+> anterior e não é mais atualizado. Os números e as interpretações vigentes, conferidos na
+> revisão de 2026-12-15 (métricas corrigidas, testes pareados, atribuições revistas), estão em
+> `docs/guia_completo.md` e nos CSVs de `resultados_suites/`. Divergências entre este arquivo e
+> o guia se resolvem a favor do guia.
+
 > **Aviso (2026-11-15).** Até esta data o runner ignorava `data.batch_size` e usava minilote 16
 > em todas as execuções. As tabelas de isolamento (`sens_*`) declaravam 16 e continuam válidas.
 > As tabelas das Tarefas 1 e 2 (`replication_check`, `inversion_regimes`, `inversion_signal`)
-> rodaram com minilote 16 em vez do lote completo de 50 do artigo e estão sendo refeitas; os
-> dados antigos estão em `D:\tcc_results\_v2_lote16\`. A conclusão qualitativa (ganho zero da
+> rodaram com minilote 16 em vez do lote completo de 50 do artigo e estão sendo refeitas; as
+> figuras antigas estão em `notes/figuras/antigas_lote16/`. A conclusão qualitativa (ganho zero da
 > inversão de modelo sobre o controle) não dependia do lote, mas os números serão substituídos.
 > A versão atualizada e explicada de todos os resultados está em `docs/guia_completo.md`.
 
 Nota de trabalho para discussão com o orientador. Todos os números vêm de suítes
 reproduzíveis (`experiments/suites/*.yaml`, `scripts/run_suite.py`); tabelas completas em
 `notes/figuras/tabelas.md` e figuras em `notes/figuras/`. Dados brutos por execução em
-`D:\tcc_results\<suite>\rows.csv` (não versionados). Valores são medianas entre sementes;
+`results/suites/<suite>/rows.csv` (não versionados; cópia congelada em `resultados_suites/`). Valores são medianas entre sementes;
 testes de Mann-Whitney contra a condição de referência de cada suíte. Ambiente: Windows 11,
 Python 3.14.3, CPU, torch 2.14.1, TenSEAL 0.3.18.
 
 Reprodução de uma suíte e do relatório:
 
 ```
-python scripts/run_suite.py experiments/suites/<suite>.yaml --out D:/tcc_results/<suite> --workers 3
-python scripts/make_report.py --results D:/tcc_results --out notes/figuras
+python scripts/run_suite.py experiments/suites/<suite>.yaml --out results/suites/<suite> --workers 3
+python scripts/make_report.py --results results/suites --out notes/figuras
 ```
 
 ## Resumo

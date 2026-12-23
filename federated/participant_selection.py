@@ -106,12 +106,12 @@ class RotationSelection(ParticipantSelector):
 class BatchPartitionSelection(ParticipantSelector):
     """Seleção estruturada por lotes fixos de clientes (defesa contra vazamento multi-rodada).
 
-    Inspirada na partição em lotes do Multi-RoundSecAgg (Só et al., AAAI 2023): os
+    Inspirada na partição em lotes do Multi-RoundSecAgg (So et al., AAAI 2023): os
     clientes são divididos uma única vez em grupos fixos de tamanho `group_size`; cada
     rodada seleciona `groups_per_round` grupos inteiros. Clientes do mesmo grupo sempre
     participam juntos, então suas colunas em P são idênticas (pesos iguais) e nenhuma
     combinação linear dos agregados separa um cliente dos demais do seu grupo:
-    posto(P) <= número de grupos. Não é a reprodução completa do protocolo de Só et al.
+    posto(P) <= número de grupos. Não é a reprodução completa do protocolo de So et al.
     (que também trata justiça de seleção e garantias formais); é o mecanismo central.
     """
 

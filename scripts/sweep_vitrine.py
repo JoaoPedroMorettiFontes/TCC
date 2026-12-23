@@ -4,11 +4,12 @@ Roda execuções curtas (aquecimento + congelamento, regime individual) variando
 amostras por cliente, épocas locais, ativação e o casamento. Grava uma linha JSON por execução.
 uso: python scripts/sweep_vitrine.py ETAPA SAIDA.jsonl [processos]
 Etapas: A analítico (h x n x épocas), B casamento, C pertencimento, D imprint por lote,
-E referência passiva da D. Resultados resumidos no guia (seções 6.7 e 6.8).
+E referência passiva da D. Resultados resumidos no guia (seções 6.10 e 6.11); os dados versionados
+ficam em notes/varreduras/ (um arquivo por etapa) e scripts/fig_imprint_lote.py gera a figura
+do imprint a partir das etapas D e E.
 """
 import itertools
 import json
-import os
 import shutil
 import sys
 import tempfile
@@ -19,9 +20,12 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
-KEYS = ("analytic_ssim", "analytic_recovered_frac", "analytic_num_candidates", "matching_ssim", "imprint_recovered_frac", "imprint_ssim", "gain_imprint_ssim",
-        "matching_recovered_frac", "matching_psnr", "gain_analytic_ssim", "gain_matching_ssim",
-        "mia_auc", "mia_auc_control", "label_errors", "blank_ssim")
+KEYS = ("analytic_ssim", "analytic_recovered_frac", "analytic_exact_frac", "analytic_num_candidates",
+        "analytic_recovered_frac_control", "matching_ssim", "matching_recovered_frac",
+        "matching_recovered_frac_control", "matching_psnr", "imprint_recovered_frac",
+        "imprint_exact_frac", "imprint_ssim", "gain_imprint_ssim", "gain_analytic_ssim",
+        "gain_matching_ssim", "mia_auc", "mia_auc_control", "label_errors", "blank_ssim",
+        "blank_best_ssim", "blank_recovered_frac")
 
 
 def job(spec):
@@ -30,7 +34,8 @@ def job(spec):
     import yaml
     from evaluation.suite import apply_overrides
     from experiments.runner import run_experiment
-    base = yaml.safe_load((ROOT / "experiments/configs/gradient_inversion.yaml").read_text(encoding="utf-8"))
+    from experiments import catalog
+    base = yaml.safe_load(catalog.find_file("gradient_inversion").read_text(encoding="utf-8"))
     cfg = apply_overrides(base, spec["set"])
     tmp = tempfile.mkdtemp(prefix="sweep_")
     cfg["experiment"].update(name="sweep", output_root=tmp, seed=spec["seed"])
@@ -101,8 +106,12 @@ def main():
     done = set()
     if out.exists():
         for line in out.read_text(encoding="utf-8").splitlines():
-            r = json.loads(line)
-            done.add((r["name"], r["seed"]))
+            try:
+                r = json.loads(line)
+            except json.JSONDecodeError:  # linha truncada por uma interrupção: refaz
+                continue
+            if "error" not in r:
+                done.add((r["name"], r["seed"]))
     specs = [s for s in specs if (s["name"], s["seed"]) not in done]
     print(len(specs), "execuções", flush=True)
     with ProcessPoolExecutor(workers) as ex, open(out, "a", encoding="utf-8") as fh:

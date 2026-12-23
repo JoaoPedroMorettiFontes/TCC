@@ -7,7 +7,10 @@ import pytest
 import torch
 
 from experiments import progress
-from experiments.runner import ATTACKS, DEFENSES, run_experiment, run_with_live
+from experiments import catalog
+from experiments.runner import run_experiment, run_with_live
+from apoio_testes import tiny
+from data.datasets import DATASETS
 from models import MODELS, count_parameters, make_model_fn
 from ui import live
 from ui import services as svc
@@ -82,67 +85,31 @@ def test_cnn_model_and_parameter_count_match_summary():
         make_model_fn("cnn", activation="gelu")()
 
 
-def test_registries_match_interface_lists():
-    assert list(ATTACKS) == svc.ATTACKS and list(DEFENSES) == svc.DEFENSES
-    assert list(MODELS) == svc.MODELS
-
-
-def _tiny(preset: str, **form) -> dict:
-    cfg = svc.apply_form(svc.load_preset(preset), {"samples_per_client": 4, "batch_size": 4,
-                                                   "local_epochs": 1, **form})
-    return cfg
-
-
-def test_live_events_isolation_run(tmp_path):
-    cfg = _tiny("controlled_isolation_random", rounds=6)
-    cfg["experiment"]["output_root"] = str(tmp_path)
-    run_with_live(cfg, tmp_path / "events.jsonl")
-    state = live.load_state(tmp_path)
-    setup = state["setup"]
-    assert setup["num_clients"] == cfg["data"]["num_clients"] and len(setup["class_hist"]) == setup["num_clients"]
-    assert sum(sum(r) for r in setup["class_hist"]) == sum(setup["client_sizes"])
-    assert len(state["rounds"]) == 6 and state["done"] and not state["error"]
-    last = state["rounds"][-1]
-    assert last["mode"] == "aggregate" and "visible_norms" not in last  # o servidor não vê cada delta
-    assert set(last["truth_norms"]) == {str(c) for c in last["participants"]}
-    assert live.view_images(last) is not None and "agregado" in last["view_label"]
-    frame = live.rounds_frame(state)
-    assert frame["posto"].is_monotonic_increasing and frame["posto"].iloc[-1] <= setup["num_clients"]
-    assert live.fraction_done(state) == (1.0, "concluído")
-    assert len(live.participation_frame(state)) == 6 * setup["num_clients"]
-    assert not live.norms_frame(last).empty and not live.class_hist_frame(state).empty
+def test_interface_lists_come_from_the_catalog():
+    assert svc.attack_names() == ["none", *catalog.attacks()]
+    assert svc.defense_names() == ["none", *catalog.defenses()]
+    assert next(iter(catalog.attacks())) == "model_inversion"  # o núcleo vem primeiro
+    assert {"dp_local", "secure_agg", "he_ckks"} <= set(catalog.defenses())
+    assert list(MODELS) == [n for n, c in catalog.models().items() if c.is_core]
+    assert list(DATASETS) == [n for n, c in catalog.datasets().items() if c.is_core]
+    assert svc.model_names() == list(catalog.models()) and svc.dataset_names() == list(catalog.datasets())
 
 
 def test_live_events_do_not_change_results(tmp_path):
-    cfg = _tiny("controlled_isolation_random", rounds=4)
+    cfg = tiny("paper_replication", rounds=4, attack_params={
+        "loss_params.iterations": 20, "naive_params.max_iterations": 20, "target_classes": [0, 1]})
     cfg["experiment"]["output_root"] = str(tmp_path / "a")
     plain = run_experiment(cfg)
     cfg["experiment"]["output_root"] = str(tmp_path / "b")
     watched = run_with_live(cfg, tmp_path / "events.jsonl")
     assert plain["final"]["accuracy"] == watched["final"]["accuracy"]
-    assert plain["attack"]["mean_rel_l2_post"] == watched["attack"]["mean_rel_l2_post"]
-
-
-def test_gradient_inversion_on_cnn_live(tmp_path):
-    cfg = _tiny("gradient_inversion", rounds=2, freeze_after_round=1, samples_per_client=2, batch_size=2,
-                model_name="cnn", channels=[4], attack="gradient_inversion", matching_iterations=15)
-    cfg["experiment"]["output_root"] = str(tmp_path)
-    errors, warnings = svc.validate_config(cfg)
-    assert errors == [] and any("analítico" in w for w in warnings)
-    summary = run_with_live(cfg, tmp_path / "events.jsonl")
-    att = summary["attack"]
-    assert att["analytic_num_candidates"] == 0  # entrada convolucional: o método não se aplica
-    assert np.isfinite(att["matching_ssim"]) and "mia_auc" in att
-    state = live.load_state(tmp_path)
-    assert state["analytic"]["alvo"]["count"] == 0
-    assert state["matching"]["alvo"]["last"]["it"] == 15  # o último passo sempre é registrado
-    assert {"alvo", "controle"} <= set(state["matching"]) and state["membership"]["control_auc"] is not None
-    assert "filtros" in state["rounds"][-1]["view_desc"]
+    assert plain["attack"]["mean_confidence_loss"] == watched["attack"]["mean_confidence_loss"]
 
 
 def test_model_inversion_live(tmp_path):
-    cfg = _tiny("paper_replication", rounds=1, attack="model_inversion", inversion_iterations=20,
-                target_classes=[0, 1])
+    cfg = tiny("paper_replication", rounds=1, attack="model_inversion",
+                attack_params={"loss_params.iterations": 20, "naive_params.max_iterations": 20,
+                               "target_classes": [0, 1]})
     cfg["experiment"]["output_root"] = str(tmp_path)
     run_with_live(cfg, tmp_path / "events.jsonl")
     state = live.load_state(tmp_path)
@@ -154,12 +121,12 @@ def test_model_inversion_live(tmp_path):
 def test_start_job_inline_and_listing(tmp_path, monkeypatch):
     monkeypatch.setattr(svc, "RESULTS_DIR", tmp_path)
     assert live.list_jobs() == []
-    d = live.start_job(_tiny("controlled_isolation_random", rounds=2), inline=True)
+    d = live.start_job(tiny("controlled_baseline", rounds=2), inline=True)
     assert (d / "config.yaml").exists() and (d / "events.jsonl").exists()
     jobs = live.list_jobs()
     assert [j["status"] for j in jobs] == ["done"] and jobs[0]["dir"] == d
     assert live.load_state(d)["done"]["run_dir"].startswith(str(tmp_path))
-    bad = svc.apply_form(svc.load_preset("controlled_isolation_random"), {"defense": "he_ckks",
+    bad = svc.apply_form(svc.load_preset("controlled_baseline"), {"defense": "he_ckks",
                                                                           "observation": "individual"})
     d2 = live.start_job(bad, inline=True)
     assert live.job_status(d2) == "error" and "he_ckks" in live.load_state(d2)["error"]["message"]
@@ -171,7 +138,7 @@ def test_start_job_in_background_process(tmp_path, monkeypatch):
     import time
 
     monkeypatch.setattr(svc, "RESULTS_DIR", tmp_path)
-    d = live.start_job(_tiny("controlled_isolation_random", rounds=2), inline=False)
+    d = live.start_job(tiny("controlled_baseline", rounds=2), inline=False)
     deadline = time.time() + 240
     while live.job_status(d) == "running" and time.time() < deadline:
         time.sleep(0.5)
@@ -180,7 +147,7 @@ def test_start_job_in_background_process(tmp_path, monkeypatch):
 
 
 def test_apply_form_model_and_defense_fields():
-    base = svc.load_preset("gradient_inversion")
+    base = svc.load_preset("controlled_baseline")
     cnn = svc.apply_form(base, {"model_name": "cnn", "channels": "4, 8", "kernel_size": 3,
                                 "hidden_dims": "", "activation": "tanh"})
     assert cnn["model"] == {"name": "cnn", "hidden_dims": [], "activation": "tanh", "channels": [4, 8],
@@ -188,20 +155,18 @@ def test_apply_form_model_and_defense_fields():
     back = svc.apply_form(cnn, {"model_name": "mlp", "hidden_dims": "64, 32", "activation": "relu",
                                 "init": "paper"})
     assert back["model"] == {"name": "mlp", "hidden_dims": [64, 32], "init": "paper"}
-    lora = svc.apply_form(svc.load_preset("lora_gradient_inversion"), {"rank": 2, "pretrain_dataset": "kmnist"})
+    lora = svc.apply_form(base, {"model_name": "lora_mlp", "hidden_dims": "100", "rank": 2,
+                                 "pretrain_dataset": "kmnist"})
     assert lora["model"]["rank"] == 2 and lora["model"]["pretrain_dataset"] == "kmnist"
     with pytest.raises(ValueError):
         svc.parse_dims("10, -1")
-    dp = svc.apply_form(base, {"defense": "dp_local", "noise_scale": 0.01, "dp_convention": "absolute",
-                               "clip_norm": 2.5})
+    dp = svc.apply_form(base, {"defense": "dp_local", "defense_params": {
+        "dp.noise_scale": 0.01, "dp.convention": "absolute", "dp.clip_norm": 2.5}})
     assert dp["defense"]["dp"]["clip_norm"] == 2.5
-    assert "clip_norm" not in svc.apply_form(dp, {"defense": "dp_local", "clip_norm": 0})["defense"]["dp"]
-    he = svc.apply_form(base, {"defense": "he_ckks", "poly_modulus_degree": 16384})
+    assert "clip_norm" not in svc.apply_form(dp, {"defense": "dp_local",
+                                                 "defense_params": {"dp.clip_norm": 0}})["defense"]["dp"]
+    he = svc.apply_form(base, {"defense": "he_ckks", "defense_params": {"he.poly_modulus_degree": 16384}})
     assert he["defense"]["he"]["poly_modulus_degree"] == 16384
-    gi = svc.apply_form(base, {"attack": "gradient_inversion", "matching_lr": 0.05, "matching_objective": "l2",
-                               "controls": False})
-    assert gi["attack"]["matching_params"]["opt_lr"] == 0.05 and gi["attack"]["matching_params"]["objective"] == "l2"
-    assert gi["attack"]["controls"] is False
     di = svc.apply_form(base, {"partition": "dirichlet", "dirichlet_alpha": 0.1})
     assert di["data"]["dirichlet_alpha"] == 0.1
     assert "dirichlet_alpha" not in svc.apply_form(di, {"partition": "iid"})["data"]

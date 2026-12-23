@@ -29,8 +29,10 @@ def _tiny_config(tmp_path, defense="none", attack="none"):
     }
 
 
-def test_runner_smoke_with_isolation_attack(tmp_path):
-    cfg = _tiny_config(tmp_path, defense="secure_agg", attack="contribution_isolation")
+def test_runner_smoke_with_attack_and_defense(tmp_path):
+    cfg = _tiny_config(tmp_path, defense="secure_agg", attack="model_inversion")
+    cfg["attack"].update(target_classes=[0], regime="global", loss_params={"iterations": 20},
+                         naive_params={"max_iterations": 20})
     summary = run_experiment(cfg)
     run_dir = Path(summary["run"]["run_dir"])
     for artifact in [
@@ -44,7 +46,7 @@ def test_runner_smoke_with_isolation_attack(tmp_path):
     ]:
         assert (run_dir / artifact).exists(), artifact
     assert "accuracy" in summary["final"]
-    assert summary["attack"]["num_rounds"] == 2
+    assert summary["attack"]["regime"] == "global" and "mean_confidence_loss" in summary["attack"]
 
 
 def test_runner_smoke_no_defense(tmp_path):

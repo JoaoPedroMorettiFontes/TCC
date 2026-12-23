@@ -41,7 +41,7 @@ def _init_worker() -> None:
 
 
 def _run_one(job) -> dict:
-    base, seed, noise, keep_runs, partial = job
+    base, seed, noise, keep_runs = job
     cfg = copy.deepcopy(base)
     cfg["experiment"].update(seed=seed, name=f"inv_dp{noise}")
     if cfg["defense"]["name"] == "dp_local":
@@ -59,8 +59,6 @@ def _run_one(job) -> dict:
             row[f"{metric}_{method}"] = att.get(f"mean_{metric}_{method}")
     print(f"seed={seed} ruído={noise} ssim_loss={row['ssim_loss']:.4f} "
           f"ssim_naive={row['ssim_naive']:.4f} acc={row['final_accuracy']:.3f}", flush=True)
-    with open(partial, "a", encoding="utf-8") as fh:  # progresso retomável
-        fh.write(json.dumps(row) + chr(10))
     return row
 
 
@@ -84,17 +82,31 @@ def main() -> int:
     done = {}
     if partial.exists():
         for line in partial.read_text(encoding="utf-8").splitlines():
-            r = json.loads(line)
+            try:
+                r = json.loads(line)
+            except json.JSONDecodeError:  # linha truncada por uma interrupção: refaz o par
+                continue
             done[(r["seed"], r["noise_scale"])] = r
     todo = [(seed, noise) for seed in range(args.start_seed, args.start_seed + args.seeds)
             for noise in args.noise if (seed, noise) not in done]
     print(f"{len(done)} já concluídas, {len(todo)} a executar", flush=True)
-    jobs = [(base, seed, noise, args.keep_runs, str(partial)) for seed, noise in todo]
+    jobs = [(base, seed, noise, args.keep_runs) for seed, noise in todo]
+    rows = []
+
+    def _record(row: dict) -> None:
+        # Só o processo principal escreve o progresso (anexar de vários processos não é atômico).
+        rows.append(row)
+        with open(partial, "a", encoding="utf-8") as fh:
+            fh.write(json.dumps(row) + chr(10))
+
     if args.workers > 1:
         with ProcessPoolExecutor(max_workers=args.workers, initializer=_init_worker) as pool:
-            rows = list(pool.map(_run_one, jobs))
+            for row in pool.map(_run_one, jobs):
+                _record(row)
     else:
-        rows = [_run_one(j) for j in jobs]
+        _init_worker()
+        for j in jobs:
+            _record(_run_one(j))
     rows = list(done.values()) + rows
     rows.sort(key=lambda r: (r["seed"], r["noise_scale"]))
 

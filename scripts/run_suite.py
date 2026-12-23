@@ -1,12 +1,15 @@
 """Executa uma suite de experimentos (condições x sementes) em paralelo, com retomada.
 
 Uso:
-    python scripts/run_suite.py experiments/suites/<suite>.yaml --out D:/tcc_results/<suite> --workers 4
+    python scripts/run_suite.py <suite> --out results/suites/<suite> --workers 4
+
+<suite> é o nome ou o caminho do YAML; o nome é procurado em experiments/suites/ e na pasta suites/
+de cada extensão (experiments/catalog.py, suite_files).
 
 Cada execução é removida após a extração das métricas (cada uma grava ~20 MB de
 observações e verdade fundamental); use --keep-runs para preservá-las. O progresso é
 gravado em <out>/rows.jsonl e a execução pode ser retomada: pares (condição, semente)
-já concluídos são pulados. Saídas: rows.csv, summary.csv e stats.csv (Mann-Whitney contra
+já concluídos são pulados. Saídas: rows.csv, summary.csv e stats.csv (Wilcoxon pareado por semente contra
 a condição de referência da suite).
 """
 
@@ -31,6 +34,7 @@ from evaluation.suite import (  # noqa: E402
     extract_row,
     summarize,
 )
+from experiments import catalog  # noqa: E402
 from experiments.runner import run_experiment  # noqa: E402
 
 
@@ -94,8 +98,8 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--keep-runs", action="store_true")
     args = ap.parse_args(argv)
 
-    suite = yaml.safe_load(open(args.suite, encoding="utf-8"))
-    base = yaml.safe_load(open(suite["base"], encoding="utf-8"))
+    suite = yaml.safe_load(catalog.find_file(args.suite, "suite").read_text(encoding="utf-8"))
+    base = yaml.safe_load(catalog.find_file(suite["base"]).read_text(encoding="utf-8"))
     out = Path(args.out)
     out.mkdir(parents=True, exist_ok=True)
     runs_root = out / "runs"
@@ -129,16 +133,25 @@ def main(argv: list[str] | None = None) -> int:
     print(f"{len(done)} concluídas, {len(jobs)} a executar", flush=True)
 
     if args.workers > 1:
-        with ProcessPoolExecutor(max_workers=args.workers, initializer=_init_worker) as pool:
+        # fresh_process: um processo novo por execução, para que o pico de memória
+        # (peak_rss_mb) seja o da execução e não o acumulado das anteriores no mesmo processo
+        per_child = 1 if suite.get("fresh_process") else None
+        with ProcessPoolExecutor(max_workers=args.workers, initializer=_init_worker,
+                                 max_tasks_per_child=per_child) as pool:
             futures = [pool.submit(_run_job, job) for job in jobs]
             for fut in as_completed(futures):
                 _append_row(rows_path, fut.result())
     else:
+        _init_worker()  # mesmo número de threads do caminho paralelo: os resultados dependem dele
         for job in jobs:
             _append_row(rows_path, _run_job(job))
 
     rows = read_rows(rows_path)
     df = pd.DataFrame(rows)
+    # duas execuções da mesma suíte ao mesmo tempo (por exemplo, uma retomada enquanto a
+    # anterior ainda rodava) gravam o mesmo par (condição, semente) duas vezes; com a mesma
+    # semente e 1 thread as linhas são idênticas, então fica uma
+    df = df.drop_duplicates(["condition", "seed"], keep="last")
     order = [c["name"] for c in suite["conditions"]]
     df["condition"] = pd.Categorical(df["condition"], order, ordered=True)
     df = df.sort_values(["condition", "seed"]).reset_index(drop=True)

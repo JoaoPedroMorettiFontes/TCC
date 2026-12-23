@@ -10,8 +10,9 @@ from ui import services as svc
 
 def test_all_presets_load_and_validate():
     presets = svc.list_presets()
-    assert {"controlled_isolation_random", "paper_replication",
-            "controlled_inversion_individual"} <= set(presets)
+    assert next(iter(presets)) == "controlled_baseline"  # os do núcleo vêm antes dos das extensões
+    assert {"paper_replication", "controlled_inversion_individual", "vitrine_model_inversion", "vitrine_mi_dp",
+            "vitrine_mi_secure_agg"} <= set(presets)
     for name in presets:
         cfg = svc.load_preset(name)
         errors, _ = svc.validate_config(cfg)
@@ -19,10 +20,10 @@ def test_all_presets_load_and_validate():
 
 
 def test_apply_form_overrides_and_keeps_rest():
-    base = svc.load_preset("controlled_isolation_random")
+    base = svc.load_preset("controlled_baseline")
     cfg = svc.apply_form(base, {"rounds": 7, "num_clients": 4, "participation": "random",
-                                "subset_size": 2, "defense": "dp_local", "noise_scale": 0.03,
-                                "dp_convention": "absolute"})
+                                "subset_size": 2, "defense": "dp_local",
+                                "defense_params": {"dp.noise_scale": 0.03, "dp.convention": "absolute"}})
     assert cfg["training"]["rounds"] == 7 and cfg["data"]["num_clients"] == 4
     assert cfg["participation"] == {"mode": "random", "subset_size": 2}
     assert cfg["defense"] == {"name": "dp_local",
@@ -33,13 +34,18 @@ def test_apply_form_overrides_and_keeps_rest():
 
 def test_apply_form_inversion_fields():
     base = svc.load_preset("paper_replication")
-    cfg = svc.apply_form(base, {"attack": "model_inversion", "target_client": 2,
-                                "methods": ["loss"], "target_classes": [1, 3],
-                                "inversion_iterations": 50})
+    cfg = svc.apply_form(base, {"attack": "model_inversion", "attack_params": {
+        "target_client": 2, "methods": ["loss"], "target_classes": [1, 3],
+        "loss_params.iterations": 50, "naive_params.max_iterations": 50}})
     atk = cfg["attack"]
     assert atk["target_client"] == 2 and atk["methods"] == ["loss"]
     assert atk["target_classes"] == [1, 3]
     assert atk["loss_params"]["iterations"] == 50 and atk["naive_params"]["max_iterations"] == 50
+    # chaves do bloco que o formulário não mandou continuam (mesmo componente)
+    assert atk["regime"] == base["attack"]["regime"] == "individual"
+    # classes vazias: parâmetro opcional sai do bloco
+    assert "target_classes" not in svc.apply_form(cfg, {"attack": "model_inversion",
+                                                        "attack_params": {"target_classes": []}})["attack"]
     assert svc.apply_form(base, {"attack": "none"})["attack"] == {"name": "none"}
 
 
@@ -49,29 +55,19 @@ def test_apply_form_inversion_fields():
         ({"num_clients": 1}, "ao menos 2"),
         ({"participation": "random", "subset_size": 9, "num_clients": 5}, "subset_size"),
         ({"defense": "he_ckks", "observation": "individual"}, "he_ckks"),
-        ({"attack": "contribution_isolation", "target_client": 9}, "target_client"),
-        ({"attack": "model_inversion", "observation": "aggregate", "methods": []}, "método"),
+        ({"attack": "model_inversion", "attack_params": {"target_client": 9}}, "target_client"),
+        ({"attack": "model_inversion", "observation": "aggregate", "attack_params": {"methods": []}}, "método"),
+        ({"attack": "ataque_inexistente"}, "desconhecido"),
     ],
 )
 def test_validation_errors(form, expect_error):
-    cfg = svc.apply_form(svc.load_preset("controlled_isolation_random"), form)
+    cfg = svc.apply_form(svc.load_preset("controlled_baseline"), form)
     errors, _ = svc.validate_config(cfg)
     assert any(expect_error in e for e in errors), errors
 
 
-def test_validation_warns_on_violated_attack_conditions():
-    cfg = svc.apply_form(
-        svc.load_preset("controlled_isolation_random"),
-        {"keep_global_fixed": False, "participation": "full", "active_composition": False},
-    )
-    errors, warnings = svc.validate_config(cfg)
-    assert errors == []
-    assert any("keep_global_fixed" in w for w in warnings)
-    assert any("posto 1" in w for w in warnings)
-
-
 def test_validation_warns_fixed_model_does_not_learn():
-    cfg = svc.load_preset("controlled_isolation_random")  # keep_global_fixed: true
+    cfg = svc.apply_form(svc.load_preset("controlled_baseline"), {"keep_global_fixed": True})
     _, warnings = svc.validate_config(cfg)
     assert any("não aprende" in w for w in warnings)
     cfg = svc.apply_form(cfg, {"keep_global_fixed": False, "freeze_after_round": 30,
@@ -99,17 +95,16 @@ def _fake_run(root, name, attack=None, with_artifacts=False):
 
 def test_list_and_load_runs(tmp_path):
     assert svc.list_runs(tmp_path).empty
-    iso = {"attack": "contribution_isolation", "P_rank": 5, "mean_rel_l2_post": 1e-14,
-           "per_client": {"1": {"rel_l2_post": 2.0}, "0": {"rel_l2_post": 1.0}}}
-    d = _fake_run(tmp_path, "a", iso)
+    d = _fake_run(tmp_path, "a", {"attack": "ataque_de_fora", "medida": 1.0})
     _fake_run(tmp_path, "b", {"attack": "model_inversion", "mean_ssim_loss": 0.2,
                               "per_class": {"3": {"loss": {"ssim": 0.2, "match_index": 4}}}},
               with_artifacts=True)
     runs = svc.list_runs(tmp_path)
-    assert len(runs) == 2 and set(runs["attack"]) == {"contribution_isolation", "model_inversion"}
+    assert len(runs) == 2 and set(runs["attack"]) == {"ataque_de_fora", "model_inversion"}
     run = svc.load_run(d)
     assert run["summary"]["final"]["accuracy"] == 0.8 and len(run["rounds"]) == 2
-    assert svc.isolation_table(run["attack"])["cliente"].tolist() == [0, 1]
+    # colunas de medida: as que cada ataque declara em highlights ou, sem o ataque instalado, as gravadas
+    assert "mean_ssim_loss" in runs and "medida" in runs
 
 
 def test_versioned_copy_is_listed_and_results_win(tmp_path, monkeypatch):
@@ -148,7 +143,7 @@ def test_load_sweep_missing_and_present(tmp_path):
 
 
 def test_freeze_after_round_form_and_validation():
-    base = svc.load_preset("controlled_isolation_random")
+    base = svc.load_preset("controlled_baseline")
     cfg = svc.apply_form(base, {"freeze_after_round": 30, "keep_global_fixed": False})
     assert cfg["server"]["freeze_after_round"] == 30
     errors, warnings = svc.validate_config(cfg)
@@ -160,3 +155,17 @@ def test_freeze_after_round_form_and_validation():
     cfg2["attack"]["regime"] = "auto"
     _, warns = svc.validate_config(cfg2)
     assert any("controles" in w for w in warns)
+
+
+def test_grupo_fixo_pelo_formulario():
+    """fixed_group precisa da lista de clientes; o formulário a envia e a validação a exige."""
+    from federated.participant_selection import build_selector
+
+    cfg = svc.load_preset("controlled_baseline")
+    out = svc.apply_form(cfg, {"participation": "fixed_group", "group": "0, 2"})
+    assert out["participation"]["group"] == [0, 2]
+    assert not svc.validate_config(out)[0]
+    sel = build_selector(out["participation"], 5, 0)
+    assert sorted(sel.select(0, 5)) == [0, 2]
+    vazio = svc.apply_form(cfg, {"participation": "fixed_group", "group": ""})
+    assert any("fixed_group" in e for e in svc.validate_config(vazio)[0])

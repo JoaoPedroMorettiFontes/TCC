@@ -1,0 +1,58 @@
+# Sensibilidade das conclusões à janela da SSIM. A plataforma usa a janela uniforme 7x7 do
+# scikit-image; Wang et al. [39] definem a SSIM com janela gaussiana 11x11 (desvio 1,5). A janela
+# só muda a avaliação: as reconstruções de uma semente são as mesmas nas duas condições de cada
+# par (_u7 e _g11), então a diferença pareada mede só o efeito da métrica. Condições escolhidas
+# onde a conclusão depende do limiar de 0,5 ou do controle da imagem em branco: a referência de
+# gi_regimes, as defesas que zeram o casamento e o modelo do artigo SBSeg 2025 (gi_capacity).
+name: gi_janela_ssim
+base: plugins/gradient_inversion/configs/gradient_inversion.yaml
+seeds: 20
+reference: ind_frozen_u7
+metrics: [analytic_ssim, analytic_recovered_frac, gain_analytic_recovered_frac,
+          matching_ssim, matching_recovered_frac, gain_matching_ssim, gain_matching_recovered_frac,
+          blank_ssim, blank_recovered_frac]
+conditions:
+  - name: ind_frozen_u7
+    set: {attack.ssim_window: uniform7}
+  - name: ind_frozen_g11
+    set: {attack.ssim_window: gaussian11}
+  - name: agg_batch_partition_u7
+    set:
+      server: {observation: aggregate, freeze_after_round: 30, active_composition: false}
+      defense: {name: secure_agg}
+      participation: {mode: batch_partition, group_size: 2, groups_per_round: 1}
+      training.rounds: 42
+      attack.ssim_window: uniform7
+  - name: agg_batch_partition_g11
+    set:
+      server: {observation: aggregate, freeze_after_round: 30, active_composition: false}
+      defense: {name: secure_agg}
+      participation: {mode: batch_partition, group_size: 2, groups_per_round: 1}
+      training.rounds: 42
+      attack.ssim_window: gaussian11
+  - name: agg_pairs_dp0.002_u7
+    set:
+      server: {observation: aggregate, freeze_after_round: 30, active_composition: true}
+      defense: {name: dp_local, dp: {noise_scale: 0.002, convention: absolute}}
+      participation: {mode: pairs}
+      training.rounds: 40
+      attack.ssim_window: uniform7
+  - name: agg_pairs_dp0.002_g11
+    set:
+      server: {observation: aggregate, freeze_after_round: 30, active_composition: true}
+      defense: {name: dp_local, dp: {noise_scale: 0.002, convention: absolute}}
+      participation: {mode: pairs}
+      training.rounds: 40
+      attack.ssim_window: gaussian11
+  - name: h10_n8_u7
+    set: {model.hidden_dims: [10], data.samples_per_client: 8, data.batch_size: 8,
+          attack.ssim_window: uniform7}
+  - name: h10_n8_g11
+    set: {model.hidden_dims: [10], data.samples_per_client: 8, data.batch_size: 8,
+          attack.ssim_window: gaussian11}
+  - name: h10_n50_u7
+    set: {model.hidden_dims: [10], data.samples_per_client: 50, data.batch_size: 50,
+          attack.ssim_window: uniform7}
+  - name: h10_n50_g11
+    set: {model.hidden_dims: [10], data.samples_per_client: 50, data.batch_size: 50,
+          attack.ssim_window: gaussian11}

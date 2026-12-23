@@ -16,29 +16,18 @@ import numpy as np
 import torch
 import yaml
 
-from attacks.gradient_inversion import GradientInversionAttack, ModelInversionAttack
-from attacks.isolation import ContributionIsolationAttack
+from attacks.base import RunContext
 from data.datasets import load_dataset_flat, make_client_tensors
 from data.partitions import build_partition
-from defenses.dp.local_dp import LocalDPDefense
-from defenses.he import build_he_defense
-from defenses.secure_agg import SimulatedSecureAggregation
 from evaluation.metrics import evaluate_model
 from evaluation.registry import RunRegistry
-from experiments import progress
+from experiments import catalog, progress
 from federated.aggregation import build_aggregator
 from federated.client import FederatedClient
 from federated.participant_selection import build_selector
 from federated.server import FederatedServer, GroundTruthRecorder, ServerConfig
 from federated.state import clone_state
 from models import count_parameters, make_model_fn
-
-# componentes aceitos pela configuração (a interface confere que lista os mesmos)
-ATTACKS = ("none", "contribution_isolation", "model_inversion", "gradient_inversion")
-DEFENSES = ("none", "dp_local", "secure_agg", "he_ckks")
-
-# limite (rodadas x dimensão) para recalcular o erro do isolamento a cada rodada ao vivo
-LIVE_ISOLATION_BUDGET = 2e7
 
 
 def seed_everything(seed: int) -> None:
@@ -72,39 +61,8 @@ def client_seed(base_seed: int, client_id: int) -> int:
 
 
 def build_attack(cfg: dict, model_fn=None, seed: int = 0):
-    name = (cfg or {}).get("name", "none")
-    if name in (None, "none"):
-        return None
-    if name == "contribution_isolation":
-        return ContributionIsolationAttack(target_client=cfg.get("target_client"))  # start_round: ver run_experiment
-    if name == "model_inversion":
-        return ModelInversionAttack(
-            model_fn=model_fn,
-            target_client=cfg.get("target_client", 0),
-            target_classes=cfg.get("target_classes"),
-            methods=tuple(cfg.get("methods", ("loss", "naive"))),
-            regime=cfg.get("regime", "auto"),
-            seed=seed,
-            loss_params=cfg.get("loss_params"),
-            naive_params=cfg.get("naive_params"),
-            controls=cfg.get("controls", True),
-        )
-    if name == "gradient_inversion":
-        return GradientInversionAttack(
-            model_fn=model_fn,
-            target_client=cfg.get("target_client", 0),
-            methods=tuple(cfg.get("methods", ("analytic", "matching"))),
-            regime=cfg.get("regime", "auto"),
-            seed=seed,
-            control_client=cfg.get("control_client"),
-            controls=cfg.get("controls", True),
-            matching_params=cfg.get("matching_params"),
-            labels=cfg.get("labels", "inferred"),
-            init=cfg.get("init", "random"),
-            success_ssim=cfg.get("success_ssim", 0.5),
-            average_individual=cfg.get("average_individual", False),
-        )
-    raise ValueError(f"ataque desconhecido: {name}")
+    """Ataque do bloco `attack` do YAML, montado pelo catálogo (experiments/catalog.py)."""
+    return catalog.build_attack(cfg, catalog.BuildContext(seed=seed, model_fn=model_fn))
 
 
 def _process_rss_mb() -> float | None:
@@ -117,69 +75,52 @@ def _process_rss_mb() -> float | None:
         return None
 
 
-def build_defenses(cfg: dict, seed: int):
-    """Retorna (defesa de cliente, agregação segura, backend HE)."""
-    cfg = cfg or {}
-    name = cfg.get("name", "none")
-    if name == "none":
-        return None, None, None
-    if name == "dp_local":
-        dp = cfg.get("dp", {})
-        return (
-            LocalDPDefense(
-                noise_scale=dp.get("noise_scale", 0.0),
-                clip_norm=dp.get("clip_norm"),
-                convention=dp.get("convention", "relative_delta"),
-                seed=seed,
-            ),
-            None,
-            None,
-        )
-    if name == "secure_agg":
-        return None, SimulatedSecureAggregation(seed=seed), None
-    if name == "he_ckks":
-        backend, defense = build_he_defense(cfg)
-        return defense, None, backend
-    raise ValueError(f"defesa desconhecida: {name}")
+def _process_peak_rss_mb() -> float | None:
+    """Pico de memória residente do processo (MB) desde que ele começou. Só mede uma execução
+    isolada se o processo for novo (suítes com fresh_process: true)."""
+    try:
+        import psutil
 
+        info = psutil.Process().memory_info()
+        if hasattr(info, "peak_wset"):  # Windows
+            return info.peak_wset / 2**20
+        import resource  # Linux: ru_maxrss em KB
 
-def _isolation_of(attack):
-    """Componente de isolamento multi-rodada do ataque (se houver), para o painel ao vivo."""
-    if attack is None:
+        return resource.getrusage(resource.RUSAGE_SELF).ru_maxrss / 2**10
+    except Exception:
         return None
-    if isinstance(attack, ContributionIsolationAttack):
-        return attack
-    collector = getattr(attack, "_collector", None)
-    if collector is not None:
-        return collector.isolation
-    return getattr(attack, "_isolation", None)
 
 
-def _live_isolation(iso, target, gt_recorder, start_round: int) -> dict:
-    """Posto e condição de P acumulada; erro do delta isolado do alvo contra a verdade.
+def server_config(cfg: dict) -> ServerConfig:
+    """Capacidades do servidor (bloco `server` do YAML). Usado também pela prévia da interface."""
+    scfg = cfg.get("server") or {}
+    return ServerConfig(
+        observation_mode=scfg.get("observation", "individual"),
+        visible_clients=tuple(int(c) for c in scfg.get("visible_clients") or ()),
+        keep_global_fixed=scfg.get("keep_global_fixed", False),
+        active_composition=scfg.get("active_composition", False),
+        freeze_after_round=scfg.get("freeze_after_round"),
+        model_manipulation=bool(scfg.get("model_manipulation", False)),
+    )
 
-    O posto e a condição são o que o próprio servidor calcula. O erro usa a verdade
-    fundamental (medição da plataforma, não do atacante) e só é recalculado enquanto
-    rodadas x dimensão couberem em LIVE_ISOLATION_BUDGET.
+
+def attack_round_of(cfg: dict) -> int | None:
+    """Rodada em que o ataque acontece (attack.attack_round, contada a partir de 1); None = depois da última.
+
+    O ataque usa só o que o servidor viu até ela; o treino continua até o fim.
     """
-    if iso is None or not iso.rounds:
-        return {}
-    ids = sorted({c for _, w, _ in iso.rounds for c in w})
-    num_clients = max(ids) + 1
-    P = np.zeros((len(iso.rounds), num_clients))
-    for r, (_, w, _) in enumerate(iso.rounds):
-        for c, p in w.items():
-            P[r, c] = p
-    out = {"iso_rounds": len(iso.rounds), "iso_clients": len(ids),
-           "iso_rank": int(np.linalg.matrix_rank(P)), "iso_cond": float(np.linalg.cond(P))}
-    dim = iso.rounds[0][2].size
-    if target is not None and target < num_clients and len(iso.rounds) * dim <= LIVE_ISOLATION_BUDGET:
-        coef = np.linalg.pinv(P)[target]
-        g_t = sum(c * a for c, (_, _, a) in zip(coef, iso.rounds))
-        true = gt_recorder.ground_truth.mean_vector(target, kind="post", min_round=start_round)
-        if true is not None and np.linalg.norm(true) > 0:
-            out["iso_err"] = float(np.linalg.norm(g_t - true) / np.linalg.norm(true))
-    return out
+    block = cfg.get("attack") or {}
+    n = block.get("attack_round")
+    if not n or block.get("name", "none") in (None, "none"):
+        return None
+    n, rounds = int(n), int(cfg["training"]["rounds"])
+    freeze = int((cfg.get("server") or {}).get("freeze_after_round") or 0)
+    if not 1 <= n <= rounds:
+        raise ValueError(f"attack.attack_round {n} fora de 1..{rounds}")
+    if n <= freeze:
+        raise ValueError(f"attack.attack_round {n}: com congelamento após a rodada {freeze}, o ataque só começa a "
+                         f"observar na rodada {freeze + 1}")
+    return n
 
 
 def run_experiment(cfg: dict) -> dict:
@@ -187,10 +128,11 @@ def run_experiment(cfg: dict) -> dict:
     name = exp["name"]
     seed = exp.get("seed", 0)
     seed_everything(seed)
+    catalog.load_plugins(cfg.get("plugins"))  # extensões pedidas pelo YAML (além de plugins/)
 
     dcfg = cfg["data"]
     x_train, y_train, x_test, y_test = load_dataset_flat(
-        dcfg.get("dataset", "mnist"), root=dcfg.get("root", "data/raw")
+        dcfg.get("dataset", "mnist"), root=dcfg.get("root", "data/raw"), params=dcfg.get("dataset_params")
     )
     num_clients = dcfg["num_clients"]
     parts = build_partition(dcfg, y_train.numpy(), num_clients, seed)
@@ -201,7 +143,7 @@ def run_experiment(cfg: dict) -> dict:
     )
     global_state = clone_state(model_fn().state_dict())
 
-    client_defense, secure_agg, he_backend = build_defenses(cfg.get("defense"), seed)
+    parts_def = catalog.build_defense(cfg.get("defense"), catalog.BuildContext(seed=seed))
 
     tcfg = cfg["training"]
     device = tcfg.get("device", "cpu")
@@ -220,58 +162,44 @@ def run_experiment(cfg: dict) -> dict:
             lr=tcfg.get("lr", 0.1),
             momentum=tcfg.get("momentum", 0.0),
             batch_size=batch_size,
-            defense=client_defense,
+            defense=parts_def.client,
             reseed_each_round=tcfg.get("reseed_each_round", False),
         )
 
     selector = build_selector(cfg.get("participation", {}), num_clients, seed)
-    aggregator = build_aggregator(cfg.get("aggregation", {}).get("name", "fedavg"))
+    aggregator = parts_def.aggregator or build_aggregator(cfg.get("aggregation", {}).get("name", "fedavg"))
 
-    scfg = cfg.get("server", {})
-    server_config = ServerConfig(
-        observation_mode=scfg.get("observation", "individual"),
-        keep_global_fixed=scfg.get("keep_global_fixed", False),
-        active_composition=scfg.get("active_composition", False),
-        freeze_after_round=scfg.get("freeze_after_round"),
-        model_manipulation=bool(scfg.get("model_manipulation", False)),
-    )
-    if he_backend is not None and server_config.observation_mode != "aggregate":
-        raise ValueError("defesa he_ckks exige server.observation: aggregate")
+    srv = server_config(cfg)
+    attack_round = attack_round_of(cfg)
+    dname = (cfg.get("defense") or {}).get("name", "none")
+    if dname not in (None, "none") and catalog.get("defense", dname).requires_aggregate \
+            and srv.observation_mode == "individual":
+        raise ValueError(f"defesa {dname} exige server.observation: aggregate")
 
     attack = build_attack(cfg.get("attack"), model_fn=model_fn, seed=seed)
-    if attack is not None and server_config.freeze_after_round is not None:
-        attack.start_round = server_config.freeze_after_round  # o servidor sabe quando congelou
-    if isinstance(attack, (ModelInversionAttack, GradientInversionAttack)):
-        # verdade fundamental para medição em finalize(); o ataque não a lê antes
-        target = clients[attack.target_client]
-        x_t, y_t = target.dataset.tensors
-        attack.set_evaluation_data(x_t.numpy(), y_t.numpy())
-    if isinstance(attack, GradientInversionAttack):
-        # hiperparâmetros de treino local: o servidor os prescreve, logo os conhece
-        attack.set_training_spec(
-            lr=tcfg.get("lr", 0.1),
-            local_epochs=tcfg.get("local_epochs", 5),
-            batch_size=batch_size,
-            momentum=tcfg.get("momentum", 0.0),
-        )
-        # oráculo de rótulos: só é lido no modo labels="known" (hipótese registrada)
-        attack.set_label_oracle({cid: c.dataset.tensors[1].numpy() for cid, c in clients.items()})
-        # não membros para a inferência de pertencimento: amostras do teste, mesmo tamanho do alvo
-        rng_mia = np.random.default_rng([seed, 4242])
-        idx = rng_mia.choice(len(x_test), size=max(1, len(x_t)), replace=False)
-        attack.set_membership_data(x_test[idx].numpy(), y_test[idx].numpy())
-        if hasattr(attack, "set_public_data"):
-            # amostra pública (teste, disjunta do treino) para o servidor que adultera o modelo:
-            # só a distribuição do brilho é usada, nos limiares do módulo de impressão
-            attack.set_public_data(x_test[:2000].numpy())
-    gt_recorder = GroundTruthRecorder(min_round=server_config.freeze_after_round or 0)
+    if attack is not None and srv.freeze_after_round is not None:
+        attack.start_round = srv.freeze_after_round  # o servidor sabe quando congelou
+    if attack is not None:
+        # o que a execução oferece ao ataque (hipóteses do servidor e, só para medição em
+        # finalize, os dados reais dos clientes; ver attacks/base.py, RunContext)
+        attack.prepare(RunContext(
+            seed=seed, num_clients=num_clients,
+            training={"lr": tcfg.get("lr", 0.1), "local_epochs": tcfg.get("local_epochs", 5),
+                      "batch_size": batch_size, "momentum": tcfg.get("momentum", 0.0)},
+            client_data={cid: tuple(t.numpy() for t in c.dataset.tensors) for cid, c in clients.items()},
+            test_data=(x_test.numpy(), y_test.numpy()),
+            # amostra pública (teste, disjunta do treino), por exemplo para o servidor que adultera o
+            # modelo calibrar os limiares de brilho do módulo de impressão
+            public_data=x_test[:2000].numpy(),
+            freeze_after_round=srv.freeze_after_round,
+        ))
+    gt_recorder = GroundTruthRecorder(min_round=srv.freeze_after_round or 0, max_round=attack_round)
     registry = RunRegistry(exp.get("output_root", "results"), name, seed, cfg)
 
     live = progress.active()
     template = model_fn().state_dict()
     atk_cfg = cfg.get("attack") or {}
     target = atk_cfg.get("target_client", 0) if atk_cfg.get("name", "none") != "none" else None
-    iso = _isolation_of(attack)
     if live:
         y_np = y_train.numpy()
         setup = {
@@ -284,12 +212,13 @@ def run_experiment(cfg: dict) -> dict:
             "model": mcfg, "num_params": count_parameters(model_fn()),
             "local_epochs": tcfg.get("local_epochs", 5), "lr": tcfg.get("lr", 0.1),
             "batch_size": batch_size, "defense": cfg.get("defense") or {"name": "none"},
-            "attack": atk_cfg.get("name", "none"), "target_client": target,
-            "observation": server_config.observation_mode,
+            "attack": atk_cfg.get("name", "none"), "attack_regime": atk_cfg.get("regime"),
+            "target_client": target,
+            "observation": srv.observation_mode, "visible_clients": list(srv.visible_clients),
             "participation": (cfg.get("participation") or {}).get("mode", "full"),
-            "freeze_after_round": server_config.freeze_after_round,
-            "keep_global_fixed": server_config.keep_global_fixed,
-            "active_composition": server_config.active_composition,
+            "freeze_after_round": srv.freeze_after_round, "attack_round": attack_round,
+            "keep_global_fixed": srv.keep_global_fixed,
+            "active_composition": srv.active_composition,
         }
         if target is not None and target in clients:
             xt, yt = clients[target].dataset.tensors
@@ -314,9 +243,10 @@ def run_experiment(cfg: dict) -> dict:
         clients=clients,
         selector=selector,
         aggregator=aggregator,
-        secure_agg=secure_agg,
-        he_backend=he_backend,
-        config=server_config,
+        secure_agg=parts_def.secure_agg,
+        he_backend=parts_def.he_backend,
+        config=srv,
+        server_defense=parts_def.server,
     )
 
     def on_round_end(round_idx, obs, state):
@@ -345,8 +275,8 @@ def run_experiment(cfg: dict) -> dict:
         return record
 
     def _emit_round(round_idx, obs, record):
-        frozen = server_config.keep_global_fixed or (
-            server_config.freeze_after_round is not None and round_idx >= server_config.freeze_after_round)
+        frozen = srv.keep_global_fixed or (
+            srv.freeze_after_round is not None and round_idx >= srv.freeze_after_round)
         payload = {k: v for k, v in record.items() if k != "participants"}
         payload.update(
             participants=list(obs.participants), frozen=bool(frozen), mode=obs.mode,
@@ -367,7 +297,8 @@ def run_experiment(cfg: dict) -> dict:
             if imgs is not None:
                 payload.update(view=progress.encode_images(imgs, signed=True, shape=imgs.shape[1:]),
                                view_label=label, view_desc=desc)
-        payload.update(_live_isolation(iso, target, gt_recorder, getattr(attack, "start_round", 0) or 0))
+        if attack is not None:
+            payload.update(attack.live_metrics(gt_recorder.ground_truth))
         progress.emit("round", **payload)
 
     t0 = time.perf_counter()
@@ -377,12 +308,15 @@ def run_experiment(cfg: dict) -> dict:
         on_round_end=on_round_end,
         ground_truth_recorder=gt_recorder,
         on_client_end=on_client_end,
+        attack_until=attack_round,
     )
     wall_time = time.perf_counter() - t0
 
     if attack is not None:
         progress.emit("phase", name=f"ataque {atk_cfg.get('name')}: início")
     attack_results = attack.finalize(gt_recorder.ground_truth) if attack else {}
+    if attack_round is not None:
+        attack_results["attack_round"] = attack_round
 
     final_model = model_fn()
     final_model.load_state_dict(server.global_state)
@@ -399,6 +333,7 @@ def run_experiment(cfg: dict) -> dict:
             "seed": seed,
             "rounds": tcfg["rounds"],
             "wall_time_s": wall_time,
+            "peak_rss_mb": _process_peak_rss_mb(),
             "run_dir": str(registry.run_dir),
         },
         "final": final_metrics,
@@ -461,7 +396,8 @@ def _apply_override(cfg: dict, dotted_key: str, raw_value: str) -> None:
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Executa um experimento da plataforma")
-    parser.add_argument("--config", required=True, type=str)
+    parser.add_argument("--config", required=True, type=str,
+                        help="arquivo YAML ou só o nome (procura no núcleo e nas extensões)")
     parser.add_argument(
         "--set",
         action="append",
@@ -478,7 +414,9 @@ def main(argv: list[str] | None = None) -> int:
     )
     args = parser.parse_args(argv)
 
-    config_path = Path(args.config)
+    config_path = catalog.find_file(args.config)
+    if not Path(args.config).is_file():
+        print(f"configuração encontrada em {config_path}")
     with open(config_path, "r", encoding="utf-8") as fh:
         cfg = yaml.safe_load(fh)
 
@@ -495,19 +433,16 @@ def main(argv: list[str] | None = None) -> int:
         f"dir={summary['run']['run_dir']}"
     )
     attack = summary.get("attack") or {}
-    if attack.get("attack") == "model_inversion":
-        parts = [f"regime={attack.get('regime')}"]
-        for method in ("loss", "naive"):
-            ssim = attack.get(f"mean_ssim_{method}")
-            if ssim is not None:
-                parts.append(f"SSIM {method}={ssim:.3f}")
-        print("  ataque: " + " ".join(parts))
-    elif attack:
-        line = f"  ataque: posto(P)={attack.get('P_rank')} cond(P)={attack.get('P_condition')}"
-        mean_rel = attack.get("mean_rel_l2_post")
-        if mean_rel is not None:
-            line += f" rel_l2 médio={mean_rel:.4f}"
-        print(line)
+    aname = (cfg.get("attack") or {}).get("name", "none")
+    if attack and aname not in (None, "none"):
+        comp = catalog.get("attack", aname)
+        if comp.summarize is not None:
+            line = comp.summarize(attack)
+        else:
+            scalars = [f"{k}={v:.4g}" if isinstance(v, float) else f"{k}={v}" for k, v in attack.items()
+                       if isinstance(v, (int, float)) and not isinstance(v, bool)]
+            line = " ".join(scalars[:8])
+        print("  ataque: " + line)
     return 0
 
 

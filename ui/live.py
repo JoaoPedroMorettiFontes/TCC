@@ -169,7 +169,7 @@ def read_log_tail(d: Path, lines: int = 30) -> str:
 def new_state() -> dict:
     return {"offset": 0, "setup": None, "rounds": [], "client": None, "phase": None,
             "phases": [], "analytic": {}, "imprint": {}, "matching": {}, "inversion": {}, "membership": None,
-            "results": {}, "done": None, "error": None, "t": 0.0}
+            "results": {}, "other": {}, "done": None, "error": None, "t": 0.0}
 
 
 def apply_events(state: dict, events: list[dict]) -> dict:
@@ -208,6 +208,8 @@ def apply_events(state: dict, events: list[dict]) -> dict:
             state["done"] = ev
         elif kind == "error":
             state["error"] = ev
+        elif kind != "round_start":  # evento próprio de uma extensão: o painel dela o lê daqui
+            state["other"].setdefault(kind, []).append(ev)
     return state
 
 

@@ -24,7 +24,7 @@ def _cfg(tmp_path, **server):
     }
 
 
-def test_warmup_is_full_participation_then_frozen_and_isolation_exact(tmp_path):
+def test_warmup_is_full_participation_then_frozen(tmp_path):
     res = run_experiment(_cfg(tmp_path))
     run_dir = res["run"]["run_dir"]
     rounds = __import__("pandas").read_csv(f"{run_dir}/rounds.csv")
@@ -34,8 +34,6 @@ def test_warmup_is_full_participation_then_frozen_and_isolation_exact(tmp_path):
     assert len(set(np.round(acc[5:], 12))) == 1                  # modelo congelado
     att = res["attack"]
     assert att["global_fixed"] is True                           # só rodadas pós-congelamento
-    assert att["num_rounds"] == 4 and att["P_rank"] == 3
-    assert att["recovery_rel_l2_post"] < 1e-5                    # média só pós-congelamento
 
 
 def test_controls_and_blank_baseline_present(tmp_path):

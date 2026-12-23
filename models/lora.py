@@ -49,22 +49,48 @@ class LoRALinear(nn.Module):
         return base + self.scaling * F.linear(F.linear(x, self.lora_A), self.lora_B)
 
 
+class FrozenLinear(nn.Module):
+    """Camada densa do modelo-base sem adaptador: congelada e fora do estado federado."""
+
+    def __init__(self, weight: torch.Tensor, bias: torch.Tensor):
+        super().__init__()
+        self.register_buffer("w0", weight.detach().clone(), persistent=False)
+        self.register_buffer("b0", bias.detach().clone(), persistent=False)
+
+    def forward(self, x: torch.Tensor) -> torch.Tensor:
+        return F.linear(x, self.w0, self.b0)
+
+
+LORA_LAYERS = ("all", "first")
+
+
 class LoRAMLP(nn.Module):
-    """MLP com todas as camadas densas substituídas por LoRALinear (mesma topologia)."""
+    """MLP do modelo-base com adaptadores LoRALinear (mesma topologia).
+
+    layers="all": adaptador em todas as camadas densas (padrão). layers="first": adaptador só
+    na primeira camada, as demais congeladas sem adaptador (o que o cliente envia é só o par
+    A, B da primeira camada).
+    """
 
     def __init__(self, base_state: dict, hidden_dims=(100,), input_dim: int = 784,
-                 num_classes: int = 10, rank: int = 4, alpha: float | None = None):
+                 num_classes: int = 10, rank: int = 4, alpha: float | None = None,
+                 layers: str = "all"):
         super().__init__()
+        if layers not in LORA_LAYERS:
+            raise ValueError(f"lora_layers desconhecido: {layers}")
         alpha = float(alpha if alpha is not None else rank)  # alpha = r: escala 1
         dims = [input_dim, *hidden_dims, num_classes]
-        layers: list[nn.Module] = []
+        net: list[nn.Module] = []
         for i in range(len(dims) - 1):
             idx = 2 * i  # mesma numeração do nn.Sequential da MLP (Linear, ReLU, ...)
-            layers.append(LoRALinear(base_state[f"net.{idx}.weight"], base_state[f"net.{idx}.bias"],
-                                     rank, alpha))
+            w, b = base_state[f"net.{idx}.weight"], base_state[f"net.{idx}.bias"]
+            if layers == "all" or i == 0:
+                net.append(LoRALinear(w, b, rank, alpha))
+            else:
+                net.append(FrozenLinear(w, b))
             if i < len(dims) - 2:
-                layers.append(nn.ReLU())
-        self.net = nn.Sequential(*layers)
+                net.append(nn.ReLU())
+        self.net = nn.Sequential(*net)
 
     def forward(self, x: torch.Tensor) -> torch.Tensor:
         return self.net(x)
@@ -73,11 +99,24 @@ class LoRAMLP(nn.Module):
 def pretrained_base(dataset: str = "fashion_mnist", hidden_dims=(100,), epochs: int = 3,
                     seed: int = 0, root: str = "data/raw", lr: float = 0.1,
                     batch_size: int = 64) -> dict:
-    """state_dict de uma MLP pré-treinada centralmente em `dataset` (com cache em disco)."""
+    """state_dict de uma MLP pré-treinada centralmente em `dataset` (com cache em disco).
+
+    O pré-treino roda com 1 thread do torch: o resultado em ponto flutuante depende do número
+    de threads, e fixá-lo torna o modelo-base igual em qualquer máquina.
+    """
     hid = "-".join(str(h) for h in hidden_dims)
-    path = CACHE_DIR / f"{dataset}_h{hid}_e{epochs}_s{seed}_lr{lr}_b{batch_size}.pt"
+    path = CACHE_DIR / f"{dataset}_h{hid}_e{epochs}_s{seed}_lr{lr}_b{batch_size}_t1.pt"
     if path.exists():
         return torch.load(path, map_location="cpu")
+    threads = torch.get_num_threads()
+    torch.set_num_threads(1)
+    try:
+        return _pretrain(path, dataset, hidden_dims, epochs, seed, root, lr, batch_size)
+    finally:
+        torch.set_num_threads(threads)
+
+
+def _pretrain(path, dataset, hidden_dims, epochs, seed, root, lr, batch_size) -> dict:
     from data.datasets import load_dataset_flat
 
     x, y, _, _ = load_dataset_flat(dataset, root=root)

@@ -31,12 +31,16 @@ class RoundObservation:
     """Registro explícito do que o servidor observa numa rodada.
 
     mode:
-      "individual": o servidor vê cada delta p_ri * G_i (FedAvg clássico);
-      "aggregate": o servidor vê apenas o agregado A_r = sum_i p_ri * G_i.
+      "individual": o servidor vê cada delta G_i, sem ponderação (FedAvg clássico); os
+        pesos p_ri vêm em `weights`;
+      "aggregate": o servidor vê apenas o agregado A_r = sum_i p_ri * G_i;
+      "partial": o agregado e, em claro, o delta de alguns clientes (server.visible_clients).
     aggregate_vector: média ponderada dos deltas (sempre disponível ao servidor,
     pois é o que atualiza o modelo global).
     global_state: estado global distribuído na rodada (preenchido pelo servidor).
-    individual_vectors: presente somente no modo "individual".
+    individual_vectors: todos os participantes no modo "individual"; só os visíveis no "partial".
+    linear_aggregate: o agregado é a média ponderada; False se uma defesa trocou o agregador
+    (aí não vale subtrair deltas conhecidos nem isolar por mínimos quadrados).
     """
 
     round_idx: int
@@ -51,6 +55,7 @@ class RoundObservation:
     # Estado global que o servidor distribuiu nesta rodada (o próprio servidor o conhece).
     # Necessário aos ataques que reconstroem os pesos locais como estado global + delta.
     global_state: dict | None = None
+    linear_aggregate: bool = True
 
 
 @dataclass

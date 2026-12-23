@@ -26,6 +26,9 @@ EFFICIENCY_COLUMNS = [
     "ciphertext_bytes_mean",
     "ckks_numeric_error_rel",
     "secure_agg_comm_bytes",
+    "secure_agg_time_s",
+    "upload_bytes_per_client",
+    "process_rss_mb",
 ]
 
 # métricas comparadas por padrão entre condições
@@ -61,6 +64,8 @@ def extract_row(summary: dict, run_dir: Path | None = None) -> dict:
     final = summary.get("final", {})
     row["final_accuracy"] = final.get("accuracy")
     row["wall_time_s"] = summary.get("run", {}).get("wall_time_s")
+    if summary.get("run", {}).get("peak_rss_mb") is not None:
+        row["peak_rss_mb"] = summary["run"]["peak_rss_mb"]
     attack = summary.get("attack") or {}
     target = attack.get("target_client")
     client_acc = final.get("client_accuracy") or {}
@@ -125,7 +130,15 @@ def gain_tests(df: pd.DataFrame, min_n: int = 3) -> pd.DataFrame:
 def compare_to_reference(
     df: pd.DataFrame, reference: str, metrics: list[str], min_n: int = 3
 ) -> pd.DataFrame:
-    """Mann-Whitney de cada condição contra a de referência, por métrica."""
+    """Cada condição contra a de referência, por métrica.
+
+    Teste principal (p_value, p_holm): Wilcoxon pareado por semente quando as duas condições
+    têm sementes em comum (mesma partição, mesmo alvo e mesma inicialização em cada semente);
+    sem sementes em comum, Mann-Whitney. As colunas mw_* guardam sempre o Mann-Whitney entre
+    as duas amostras, o teste do artigo SBSeg 2025, para comparação com ele.
+    """
+    from scipy.stats import wilcoxon
+
     ref = df[df["condition"] == reference]
     rows = []
     for cond in df["condition"].unique():
@@ -140,20 +153,40 @@ def compare_to_reference(
                 continue
             if np.allclose(a.values, a.values[0]) and np.allclose(b.values, a.values[0]):
                 continue  # amostras idênticas e constantes: teste não informativo
-            rows.append(
-                {
-                    "reference": reference,
-                    "condition": cond,
-                    "metric": m,
-                    "median_ref": float(a.median()),
-                    "median_cond": float(b.median()),
-                    **mann_whitney(a, b),
-                }
-            )
+            mw = mann_whitney(a, b)
+            entry = {
+                "reference": reference,
+                "condition": cond,
+                "metric": m,
+                "median_ref": float(a.median()),
+                "median_cond": float(b.median()),
+                "n_a": mw["n_a"],
+                "n_b": mw["n_b"],
+                "common_language_effect": mw["common_language_effect"],
+                "mw_p_value": mw["p_value"],
+            }
+            pares = None
+            if "seed" in df.columns:
+                sa = ref.dropna(subset=[m]).drop_duplicates("seed").set_index("seed")[m]
+                sb = cur.dropna(subset=[m]).drop_duplicates("seed").set_index("seed")[m]
+                comuns = sa.index.intersection(sb.index)
+                if len(comuns) >= min_n:
+                    pares = (sb.loc[comuns].astype(float) - sa.loc[comuns].astype(float)).values
+            if pares is not None:
+                nz = pares[pares != 0]
+                entry.update(test="wilcoxon_pareado", n_pairs=int(len(pares)),
+                             median_diff=float(np.median(pares)),
+                             p_value=float(wilcoxon(nz).pvalue) if len(nz) else 1.0)
+            else:
+                entry.update(test="mann_whitney", n_pairs=0, median_diff=float("nan"),
+                             p_value=mw["p_value"])
+            rows.append(entry)
     out = pd.DataFrame(rows)
     if not out.empty:
         # correção de Holm por métrica: várias condições comparadas com a mesma referência
         out["p_holm"] = np.nan
+        out["mw_p_holm"] = np.nan
         for metric, idx in out.groupby("metric").groups.items():
             out.loc[idx, "p_holm"] = holm(out.loc[idx, "p_value"].values)
+            out.loc[idx, "mw_p_holm"] = holm(out.loc[idx, "mw_p_value"].values)
     return out

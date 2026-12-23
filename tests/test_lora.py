@@ -1,10 +1,7 @@
-"""Cenário LoRA: modelo-base congelado fora do estado federado e vazamento pelo adaptador."""
+"""Cenário LoRA: modelo-base congelado fora do estado federado; só os adaptadores são enviados."""
 
-import numpy as np
 import torch
 
-from attacks.gradient_inversion.update_matching import analytic_candidates, candidates_vs_truth
-from federated.state import clone_state, state_to_vector, vector_to_state
 from models import make_model_fn
 
 # pré-treino pequeno (1 época, 16 neurônios) para o teste ser rápido num clone novo
@@ -24,24 +21,26 @@ def test_lora_state_contains_only_adapters_and_base_is_frozen(mnist_small):
         torch.nn.functional.cross_entropy(m(x[:8]), y[:8]).backward()
         opt.step()
     assert torch.equal(m.net[0].w0, w0)  # modelo-base congelado
-    assert float(m.net[0].lora_B.abs().sum()) > 0
+    assert float(m.net[0].lora_B.detach().abs().sum()) > 0
     full = make_model_fn("pretrained_mlp", seed=1, **KW)()
     with torch.no_grad():  # LoRA com B = 0 começa idêntico ao modelo-base
         assert torch.allclose(f()(x[:4]), full(x[:4]), atol=1e-5)
 
 
-def test_lora_analytic_recovers_single_sample(mnist_small):
+def test_lora_only_first_layer(mnist_small):
     x, y = mnist_small
-    f = make_model_fn("lora_mlp", seed=2, **KW)
-    m = f()
-    base = clone_state(m.state_dict())
+    m = make_model_fn("lora_mlp", seed=1, lora_layers="first", **KW)()
+    assert list(m.state_dict()) == ["net.0.lora_A", "net.0.lora_B"]  # só a primeira camada é enviada
+    full = make_model_fn("pretrained_mlp", seed=1, **KW)()
+    with torch.no_grad():
+        assert torch.allclose(m(x[:4]), full(x[:4]), atol=1e-5)
+    w_out = m.net[2].w0.clone()
     opt = torch.optim.SGD(m.parameters(), lr=0.1)
-    for _ in range(5):
-        opt.zero_grad()
-        torch.nn.functional.cross_entropy(m(x[3:4]), y[3:4]).backward()
-        opt.step()
-    delta = state_to_vector(m.state_dict()) - state_to_vector(base)
-    cands, units, _ = analytic_candidates(vector_to_state(delta, base))
-    assert len(units) == 2  # uma linha de dA por posto
-    assert candidates_vs_truth(cands, x[3:4].numpy())["ssim"] > 0.99
-    assert np.isclose(cands.max(), 1.0)
+    opt.zero_grad()
+    torch.nn.functional.cross_entropy(m(x[:8]), y[:8]).backward()
+    opt.step()
+    assert torch.equal(m.net[2].w0, w_out) and len(list(m.parameters())) == 2
+    import pytest
+
+    with pytest.raises(ValueError):
+        make_model_fn("lora_mlp", seed=1, lora_layers="last", **KW)()

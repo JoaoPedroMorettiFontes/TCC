@@ -26,3 +26,6 @@ desktop.ini
 # Editores
 .vscode/
 .idea/
+
+# Componentes desligados pela interface (preferência local)
+plugins/desativados.yaml

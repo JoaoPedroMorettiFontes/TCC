@@ -1,0 +1,60 @@
+# Vitrine 5: inferência de pertencimento pelo servidor que vê o delta do cliente.
+#
+# Ataque por queda de perda (Yeom et al. 2018 [23]): para cada amostra candidata, a perda no
+# modelo global menos a perda no modelo do cliente (global + delta). Amostras que o cliente
+# treinou caem mais. Escolhida por varredura (guia, seção 6.11): com 32 amostras por cliente a
+# AUC fica em ~0,72 contra ~0,47 do controle (o delta de outro cliente), que fica no acaso como
+# deveria; com 16 amostras a AUC é parecida, mas o controle sai abaixo de 0,5 (estimativa
+# ruidosa com poucas amostras); com 64 o sinal cai para ~0,62. Mais épocas locais não aumentaram
+# o sinal neste modelo. O pertencimento é bem mais fraco que a reconstrução: resultado a relatar
+# como está.
+experiment:
+  name: vitrine_mia
+  seed: 1
+  output_root: results
+
+data:
+  dataset: mnist
+  root: data/raw
+  num_clients: 5
+  samples_per_client: 32
+  partition: random_overlap
+  batch_size: 32
+
+model:
+  name: mlp
+  input_dim: 784
+  hidden_dims: [256]
+  num_classes: 10
+  init: paper
+
+training:
+  rounds: 31
+  local_epochs: 5
+  lr: 0.1
+  momentum: 0.0
+  device: cpu
+
+participation:
+  mode: full
+
+aggregation:
+  name: fedavg
+
+server:
+  observation: individual
+  keep_global_fixed: false
+  active_composition: false
+  freeze_after_round: 30
+
+defense:
+  name: none
+
+attack:
+  name: gradient_inversion
+  target_client: 0
+  regime: auto
+  methods: [analytic]
+  labels: inferred
+  init: random
+  controls: true

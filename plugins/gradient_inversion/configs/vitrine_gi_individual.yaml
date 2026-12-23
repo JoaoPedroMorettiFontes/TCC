@@ -1,0 +1,64 @@
+# Vitrine 1: inversão de gradientes no melhor caso para o atacante (servidor vê o delta).
+#
+# Escolhida por varredura (guia, seção 6.11): muitos clientes com poucas amostras cada, para o
+# modelo global aprender com o conjunto (20 x 8 = 160 imagens, acurácia ~0,73 após 40 rodadas)
+# enquanto o delta de cada cliente cobre só 8 imagens; camada oculta larga (512), em que muitos
+# neurônios são ativados por uma única amostra (dW_j / db_j devolve a própria imagem); treino
+# local em lote completo, que o atacante simula exatamente. O casamento parte dos candidatos
+# analíticos (init: analytic). Medido em 2026-11-22: SSIM do melhor candidato por amostra 0,985
+# nas 8 amostras; casamento recupera 7 de 8.
+experiment:
+  name: vitrine_gi_individual
+  seed: 1
+  output_root: results
+
+data:
+  dataset: mnist
+  root: data/raw
+  num_clients: 20
+  samples_per_client: 8
+  partition: iid
+  batch_size: 8
+
+model:
+  name: mlp
+  input_dim: 784
+  hidden_dims: [512]
+  num_classes: 10
+  init: paper
+
+training:
+  rounds: 41
+  local_epochs: 5
+  lr: 0.1
+  momentum: 0.0
+  device: cpu
+
+participation:
+  mode: full
+
+aggregation:
+  name: fedavg
+
+server:
+  observation: individual
+  keep_global_fixed: false
+  active_composition: false
+  freeze_after_round: 40
+
+defense:
+  name: none
+
+attack:
+  name: gradient_inversion
+  target_client: 0
+  regime: auto
+  methods: [analytic, matching]
+  labels: inferred
+  init: analytic
+  controls: true
+  matching_params:
+    iterations: 1000
+    opt_lr: 0.1
+    tv: 0.001
+    objective: cosine_layer

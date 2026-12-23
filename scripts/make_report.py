@@ -1,11 +1,11 @@
 """Gera tabelas (Markdown) e figuras a partir das saídas das suites.
 
 Uso:
-    python scripts/make_report.py --results D:/tcc_results --out notes/figuras
+    python scripts/make_report.py --results results/suites --out notes/figuras
 
 Lê <results>/<suite>/rows.csv, summary.csv e stats.csv; grava PNGs em --out e um arquivo
-Markdown com as tabelas (mediana [Q1, Q3] por condição e p-valor de Mann-Whitney contra
-a referência) em <out>/tabelas.md. Suites ausentes são puladas.
+Markdown com as tabelas (mediana [Q1, Q3] por condição e p-valor de Wilcoxon pareado contra
+a referência, ajustado por Holm) em <out>/tabelas.md. Suites ausentes são puladas.
 """
 
 from __future__ import annotations
@@ -26,17 +26,27 @@ import sys  # noqa: E402
 
 sys.path.insert(0, str(ROOT))
 from evaluation.suite import DEFAULT_STATS_METRICS, compare_to_reference, gain_tests, summarize  # noqa: E402
+from experiments import catalog  # noqa: E402
 
-# métricas exibidas na tabela de cada suite (além de n)
+# métricas exibidas na tabela de cada suite (além de n); suíte sem entrada: todas as do resumo
+_INVERSION = ["mean_corr_class_loss", "mean_corr_class_loss_control", "gain_corr_class_loss",
+              "mean_class_hit_loss", "mean_corr_class_naive", "mean_class_hit_naive",
+              "mean_ssim_loss", "mean_ssim_loss_control", "mean_ssim_naive", "mean_ssim_blank",
+              "final_accuracy"]
 TABLE_METRICS = {
     "replication_check": ["target_client_accuracy", "final_accuracy", "mean_ssim_loss",
                           "mean_ssim_loss_control", "gain_ssim_loss", "mean_ssim_blank",
+                          "mean_corr_class_loss", "mean_corr_class_loss_control",
+                          "gain_corr_class_loss", "mean_class_hit_loss",
                           "mean_psnr_loss", "mean_psnr_blank", "mean_ssim_naive",
-                          "mean_confidence_loss"],
+                          "mean_corr_class_naive", "mean_class_hit_naive", "mean_confidence_loss"],
+    "defesas_inversao": _INVERSION + ["eff_upload_bytes_per_client", "wall_time_s"],
+    "lora_inversao": _INVERSION + ["eff_upload_bytes_per_client"],
     "inversion_regimes": ["mean_ssim_loss", "mean_ssim_loss_control", "gain_ssim_loss",
                           "gain_psnr_loss", "mean_ssim_naive", "recovery_rel_l2_post", "P_rank"],
     "inversion_signal": ["mean_ssim_loss", "mean_ssim_loss_control", "gain_ssim_loss",
-                         "gain_psnr_loss", "gain_ssim_naive", "mean_confidence_loss",
+                         "gain_psnr_loss", "gain_ssim_naive", "mean_corr_class_loss",
+                         "gain_corr_class_loss", "gain_corr_class_naive", "mean_confidence_loss",
                          "target_client_accuracy"],
     "sens_clients": ["mean_rel_l2_post", "P_rank", "P_condition"],
     "sens_overlap": ["mean_rel_l2_post", "P_rank", "P_condition"],
@@ -68,6 +78,20 @@ TABLE_METRICS = {
                   "final_accuracy"],
     "lora_he": ["eff_ciphertext_bytes_mean", "eff_defense_time_s", "eff_aggregate_time_s",
                 "eff_decrypt_time_s", "recovery_rel_l2_post", "analytic_ssim", "final_accuracy"],
+    "gi_imprint": ["imprint_recovered_frac", "imprint_exact_frac", "analytic_recovered_frac",
+                   "analytic_exact_frac", "blank_recovered_frac", "first_layer_max_cos_sent",
+                   "first_layer_max_cos_honest", "recovery_rel_l2_post"],
+    "custos_defesas": ["wall_time_s", "eff_defense_time_s", "eff_aggregate_time_s",
+                       "eff_decrypt_time_s", "eff_secure_agg_time_s", "eff_upload_bytes_per_client",
+                       "peak_rss_mb", "mean_rel_l2_post"],
+    "gi_janela_ssim": ["analytic_recovered_frac", "gain_analytic_recovered_frac",
+                       "matching_recovered_frac", "gain_matching_recovered_frac",
+                       "blank_ssim", "blank_recovered_frac"],
+    "lora_camadas": ["analytic_ssim", "analytic_ssim_control", "analytic_recovered_frac",
+                     "matching_ssim", "matching_recovered_frac", "mia_auc", "mia_auc_control",
+                     "final_accuracy"],
+    "gi_orcamento": ["matching_ssim", "matching_recovered_frac", "gain_matching_recovered_frac",
+                     "matching_delta_cosine", "blank_ssim"],
 }
 
 
@@ -90,7 +114,8 @@ def _pfmt(p: float) -> str:
 
 
 def table(suite: str, summary: pd.DataFrame, stats: pd.DataFrame, order: list[str]) -> str:
-    metrics = [m for m in TABLE_METRICS.get(suite, []) if f"{m}_median" in summary]
+    wanted = TABLE_METRICS.get(suite) or [c[:-len("_median")] for c in summary if c.endswith("_median")]
+    metrics = [m for m in wanted if f"{m}_median" in summary]
     lines = [f"### {suite}", ""]
     header = ["condição", "n"] + [f"{m}" for m in metrics]
     lines.append("| " + " | ".join(header) + " |")
@@ -181,11 +206,50 @@ def fig_replication(df, out):
     band(axes[1], "x", df, "final_accuracy", "teste MNIST")
     axes[1].set(title="Acurácia do modelo global", xlabel="noise_scale", ylabel="acurácia")
     axes[1].legend()
-    if "mean_confidence_loss" in df:
+    if "mean_corr_class_loss" in df:
+        band(axes[2], "x", df, "mean_corr_class_loss", "loss-based")
+        band(axes[2], "x", df, "mean_corr_class_naive", "naive")
+        band(axes[2], "x", df, "mean_corr_class_loss_control", "controle: modelo global")
+        axes[2].axhline(0, color="k", ls=":", label="imagem em branco")
+        axes[2].set(title="Correlação com a imagem média da classe", xlabel="noise_scale", ylabel="correlação")
+        axes[2].legend()
+    elif "mean_confidence_loss" in df:  # resultados anteriores à correlação com a classe
         band(axes[2], "x", df, "mean_confidence_loss", "loss-based")
         axes[2].set(title="Confiança final da classe-alvo", xlabel="noise_scale", ylabel="P(classe-alvo)")
     fig.tight_layout()
     fig.savefig(out / "replication_check.png", dpi=140)
+    plt.close(fig)
+
+
+def fig_inversion(df, order, out, name, title):
+    """Inversão de modelo por condição: correlação com a classe (ataques e controle) e acurácia."""
+    series = [("mean_corr_class_loss", "loss-based", "#c0392b", "o"),
+              ("mean_corr_class_naive", "naive", "#2980b9", "s"),
+              ("mean_corr_class_loss_control", "controle do loss-based", "#7f8c8d", "D")]
+    series = [s for s in series if s[0] in df]
+    if not series:
+        return
+    fig, axes = plt.subplots(1, 2, figsize=(11, 0.55 * len(order) + 1.9), sharey=True,
+                             gridspec_kw={"width_ratios": [1.7, 1]})
+    y = np.arange(len(order))
+    for k, (col, label, color, marker) in enumerate(series):
+        stats = [_med_iqr(df, c, col) for c in order]
+        axes[0].errorbar([s[0] for s in stats], y + (k - 1) * 0.2, fmt=marker, color=color, ms=6, label=label,
+                         xerr=np.array([[s[1] for s in stats], [s[2] for s in stats]]), capsize=2, lw=1.2)
+    axes[0].axvline(0, color="k", ls=":", lw=1, label="imagem em branco")
+    axes[0].set(xlabel="correlação com a imagem média da classe", title=title)
+    below = -0.6 / (0.77 * (0.55 * len(order) + 1.9))  # logo abaixo do rótulo do eixo, em fração do painel
+    axes[0].legend(fontsize=8, ncol=4, loc="upper center", bbox_to_anchor=(0.5, below), frameon=False)
+    stats = [_med_iqr(df, c, "final_accuracy") for c in order]
+    axes[1].errorbar([s[0] for s in stats], y, fmt="o", color="#2c3e50", ms=6, capsize=2, lw=1.2,
+                     xerr=np.array([[s[1] for s in stats], [s[2] for s in stats]]))
+    axes[1].set(xlabel="acurácia no teste", title="Utilidade")
+    axes[0].set_yticks(y, order)
+    axes[0].invert_yaxis()
+    for ax in axes:
+        ax.grid(axis="x", alpha=0.25)
+        ax.spines[["top", "right"]].set_visible(False)
+    fig.savefig(out / f"{name}.png", dpi=140, bbox_inches="tight")
     plt.close(fig)
 
 
@@ -399,16 +463,22 @@ def fig_lora(df, out, name):
 
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser()
-    ap.add_argument("--results", default="D:/tcc_results")
+    ap.add_argument("--results", default=str(ROOT / "resultados_suites"),
+                    help="pasta com <suite>/rows.csv (padrão: a cópia versionada)")
     ap.add_argument("--out", default=str(ROOT / "notes" / "figuras"))
     args = ap.parse_args(argv)
     res, out = Path(args.results), Path(args.out)
+    # na cópia congelada só se lê: regravar stats.csv/gains.csv nela invalidaria o MANIFEST
+    write_back = res.resolve() != (ROOT / "resultados_suites").resolve()
+    suites = catalog.suite_files()  # núcleo primeiro, depois as extensões
+    if not any((res / name / "rows.csv").exists() for name in suites):
+        raise SystemExit(f"nenhuma suíte com rows.csv em {res}; nada foi escrito")
     out.mkdir(parents=True, exist_ok=True)
     md = ["# Tabelas das suites (geradas por scripts/make_report.py)", "",
-          "Formato: mediana [Q1, Q3] entre sementes; (p=...) é o Mann-Whitney contra a "
-          "condição de referência da suite, ajustado por Holm entre as condições.", ""]
+          "Formato: mediana [Q1, Q3] entre sementes; (p=...) é o Wilcoxon pareado por semente "
+          "contra a condição de referência da suite, ajustado por Holm entre as condições.", ""]
 
-    for suite_file in sorted((ROOT / "experiments" / "suites").glob("*.yaml")):
+    for suite_file in suites.values():
         suite = yaml.safe_load(open(suite_file, encoding="utf-8"))
         name = suite["name"]
         d = res / name
@@ -423,18 +493,24 @@ def main(argv=None) -> int:
         if suite.get("reference"):
             metrics = suite.get("metrics") or DEFAULT_STATS_METRICS
             stats = compare_to_reference(df, suite["reference"], metrics)
-            stats.to_csv(d / "stats.csv", index=False)
+            if write_back:
+                stats.to_csv(d / "stats.csv", index=False)
         else:
             stats = pd.DataFrame()
         order = [c["name"] for c in suite["conditions"]]
         md.append(table(name, summary, stats, order))
         gains = gain_tests(df)
         if not gains.empty:
-            gains.to_csv(d / "gains.csv", index=False)
+            if write_back:
+                gains.to_csv(d / "gains.csv", index=False)
             md.append(gain_table(gains, order))
 
         if name == "replication_check":
             fig_replication(df, out)
+        elif name == "defesas_inversao":
+            fig_inversion(df, order, out, name, "Inversão de modelo sob cada defesa")
+        elif name == "lora_inversao":
+            fig_inversion(df, order, out, name, "Inversão de modelo com adaptadores LoRA de posto r")
         elif name in ("inversion_regimes", "inversion_signal"):
             boxplot(df, order, "gain_ssim_loss", out / f"{name}_gain_ssim_loss.png",
                     "Ganho de SSIM do loss-based sobre o controle (modelo global)", "SSIM ataque - controle")

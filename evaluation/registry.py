@@ -29,7 +29,6 @@ PACKAGES = [
     "pandas",
     "tenseal",
     "flwr",
-    "peft",
     "scikit-image",
 ]
 
@@ -47,11 +46,23 @@ def _git_commit() -> str | None:
         return None
 
 
+def _torch_threads() -> int | None:
+    try:
+        import torch
+
+        return int(torch.get_num_threads())
+    except Exception:
+        return None
+
+
 def environment_info() -> dict:
     info: dict = {
         "python": sys.version,
         "platform": platform.platform(),
         "git_commit": _git_commit(),
+        # os resultados em ponto flutuante dependem do número de threads do torch (as suítes
+        # usam 1); reproduzir bit a bit exige o mesmo valor
+        "torch_num_threads": _torch_threads(),
         "packages": {},
     }
     for pkg in PACKAGES:

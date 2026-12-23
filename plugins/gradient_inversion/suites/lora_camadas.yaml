@@ -1,0 +1,41 @@
+# LoRA em todas as camadas x só na primeira. Mesmo cenário de lora_rank (modelo-base
+# pré-treinado no Fashion-MNIST e congelado, ajuste fino federado no MNIST, regime individual,
+# modelo congelado após 30 rodadas, rótulos conhecidos). Com lora_layers: first, só a primeira
+# camada tem adaptador e o cliente envia só o par A, B dela; a camada de saída fica congelada.
+# Pergunta: o vazamento por amostra e o pertencimento mudam quando só a camada que o ataque
+# analítico usa é adaptada? Quanto isso custa em utilidade?
+name: lora_camadas
+base: plugins/gradient_inversion/configs/lora_gradient_inversion.yaml
+seeds: 20
+reference: full_ft
+metrics:
+- analytic_ssim
+- analytic_recovered_frac
+- gain_analytic_ssim
+- matching_ssim
+- matching_recovered_frac
+- gain_matching_ssim
+- mia_auc
+- mia_auc_control
+- gain_mia_auc
+- final_accuracy
+- target_client_accuracy
+conditions:
+- name: r1_all
+  set: {model.rank: 1, model.lora_layers: all}
+- name: r1_first
+  set: {model.rank: 1, model.lora_layers: first}
+- name: r4_all
+  set: {model.rank: 4, model.lora_layers: all}
+- name: r4_first
+  set: {model.rank: 4, model.lora_layers: first}
+- name: r16_all
+  set: {model.rank: 16, model.lora_layers: all}
+- name: r16_first
+  set: {model.rank: 16, model.lora_layers: first}
+- name: r64_all
+  set: {model.rank: 64, model.lora_layers: all}
+- name: r64_first
+  set: {model.rank: 64, model.lora_layers: first}
+- name: full_ft
+  set: {model.name: pretrained_mlp}

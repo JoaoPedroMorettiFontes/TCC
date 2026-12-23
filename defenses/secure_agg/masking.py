@@ -1,11 +1,24 @@
 """Simulação de agregação segura por máscaras aditivas pareadas.
 
-Fidelidade no essencial do protocolo de Bonawitz et al. (CCS 2017): para cada
-par de clientes, ambos derivam a mesma máscara; um soma +m, o outro -m, de modo
-que as máscaras se cancelam na soma. O servidor recebe apenas a soma final, e
-nenhum vetor individual existe em claro do lado do servidor. Não há tratamento
-de abandono (extensão), e os clientes pré-escalam pelo peso FedAvg p_ri antes de
-mascarar, de modo que a soma observada é a média ponderada do agregado.
+Simula a FUNCIONALIDADE da agregação segura de Bonawitz et al. (CCS 2017), o servidor
+recebe só a soma, com o mascaramento pareado do protocolo básico: para cada par de clientes,
+ambos derivam a mesma máscara; um soma +m, o outro -m, e as máscaras se cancelam na soma.
+Os clientes pré-escalam pelo peso FedAvg p_ri antes de mascarar, de modo que a soma observada
+é a média ponderada do agregado.
+
+Diferenças em relação ao protocolo (nenhuma muda o que o ataque recebe, só a soma):
+  - as máscaras vêm da semente do experimento, no lugar do acordo de chaves Diffie-Hellman
+    seguido de gerador pseudoaleatório;
+  - as máscaras são gaussianas em ponto flutuante, não uniformes num anel inteiro (sem
+    quantização nem aritmética modular): o cancelamento é exato até o erro de ponto
+    flutuante, e um vetor mascarado isolado não teria sigilo perfeito;
+  - não há máscara dupla, compartilhamento de segredos, limiar de sobreviventes nem
+    tratamento de abandono.
+
+secure_agg_comm_bytes conta 2·d·8 bytes por par, isto é, o volume das máscaras SE fossem
+transmitidas por inteiro (cresce com n²·d). No protocolo real as máscaras não trafegam: cada
+cliente envia um vetor de d posições mais material de chaves de ordem n. A coluna não é o
+custo de comunicação do protocolo.
 """
 
 from __future__ import annotations

@@ -1,7 +1,7 @@
 """Servidor federado com registro explícito das observações.
 
 O servidor recebe apenas o que o modelo de ameaça lhe concede. A observação de
-cada rodada é composta conforme o modo configurado ("individual" ou "aggregate"),
+cada rodada é composta conforme o modo configurado ("individual", "partial" ou "aggregate"),
 com caminhos dedicados para agregação segura simulada e para o protótipo HE.
 A verdade fundamental (vetores reais) é gravada em estrutura separada, usada
 somente na avaliação pós-execução.
@@ -9,6 +9,7 @@ somente na avaliação pós-execução.
 
 from __future__ import annotations
 
+import time
 from dataclasses import dataclass
 from typing import Callable
 
@@ -29,7 +30,10 @@ from federated.types import (
 class ServerConfig:
     """Capacidades concedidas ao servidor (campos rastreáveis do modelo de ameaça)."""
 
-    observation_mode: str = "individual"  # "individual" | "aggregate"
+    observation_mode: str = "individual"  # "individual" | "partial" | "aggregate"
+    # observação parcial: clientes cujo delta o servidor vê em claro, por exemplo os que estão em
+    # conluio com ele. Eles entregam o próprio delta, então nem a agregação segura nem a cifra os cobrem.
+    visible_clients: tuple = ()
     keep_global_fixed: bool = False
     active_composition: bool = False
     # Se definido, o modelo global evolui normalmente (todos os clientes participam) nas
@@ -45,14 +49,16 @@ class ServerConfig:
 class GroundTruthRecorder:
     """Registra os vetores individuais reais por rodada (somente avaliação)."""
 
-    def __init__(self, min_round: int = 0):
+    def __init__(self, min_round: int = 0, max_round: int | None = None):
         # rodadas anteriores a min_round (aquecimento) não são usadas por nenhum ataque nem
         # pela avaliação; não gravá-las economiza memória em modelos maiores
         self.min_round = int(min_round or 0)
+        # rodadas a partir de max_round acontecem depois do ataque (attack.attack_round)
+        self.max_round = max_round
         self.ground_truth = GroundTruth()
 
     def record(self, obs: RoundObservation, updates: list[ClientUpdate]) -> None:
-        if obs.round_idx < self.min_round:
+        if obs.round_idx < self.min_round or (self.max_round is not None and obs.round_idx >= self.max_round):
             return
         gt_round = GroundTruthRound(
             round_idx=obs.round_idx, participants=list(obs.participants)
@@ -87,6 +93,7 @@ class FederatedServer:
         secure_agg=None,
         he_backend=None,
         config: ServerConfig | None = None,
+        server_defense=None,
     ):
         self.global_state = clone_state(global_state)
         self.clients = clients
@@ -94,8 +101,14 @@ class FederatedServer:
         self.aggregator = aggregator or FedAvg()
         self.secure_agg = secure_agg
         self.he_backend = he_backend
+        # defesa aplicada depois da agregação (defenses/base.py, ServerDefense): muda o modelo que os
+        # clientes recebem, não o que o servidor já viu
+        self.server_defense = server_defense
         self.config = config or ServerConfig()
         self.history: list[RoundObservation] = []
+        # medições da plataforma feitas com texto claro (só avaliação): entram nos custos da
+        # rodada depois que o ataque recebe a observação, nunca antes
+        self._evaluation_only: dict = {}
 
     def _select_participants(self, round_idx: int, attack=None) -> list[int]:
         num_clients = len(self.clients)
@@ -117,15 +130,25 @@ class FederatedServer:
         return sorted(int(c) for c in self.selector.select(round_idx, num_clients))
 
     def _weighted_mean(self, updates: list[ClientUpdate], values: dict) -> np.ndarray:
-        total = sum(u.num_samples for u in updates)
-        acc = None
-        for update in updates:
-            p = update.num_samples / total
-            contrib = values[update.client_id] * p
-            acc = contrib if acc is None else acc + contrib
-        return acc
+        """Agrega pelo agregador configurado (FedAvg: pesos p_i = n_i / soma de n)."""
+        vectors = [values[u.client_id] for u in updates]
+        weights = np.array([u.num_samples for u in updates], dtype=np.float64)
+        return self.aggregator.aggregate(vectors, weights)
 
-    def _compose_observation(
+    def _compose_observation(self, round_idx: int, updates: list[ClientUpdate]) -> RoundObservation:
+        """O que o servidor vê na rodada: o caminho da defesa e, se parcial, os clientes visíveis."""
+        obs = self._compose_protocol_observation(round_idx, updates)
+        obs.linear_aggregate = isinstance(self.aggregator, FedAvg)
+        if self.config.observation_mode == "partial":
+            visible = {int(c) for c in self.config.visible_clients}
+            obs.mode = "partial"
+            obs.individual_vectors = {
+                u.client_id: np.array(u.vector if u.vector is not None else u.meta["vector_pre_defense"])
+                for u in updates if u.client_id in visible
+            }
+        return obs
+
+    def _compose_protocol_observation(
         self, round_idx: int, updates: list[ClientUpdate]
     ) -> RoundObservation:
         participants = [u.client_id for u in updates]
@@ -141,6 +164,11 @@ class FederatedServer:
                 sum(u.meta.get("defense_time_s", 0.0) for u in updates)
             ),
         }
+        # envio de cada cliente em texto claro ou mascarado: o vetor do modelo em float32 (o
+        # que um framework como o Flower serializa); a troca de chaves e o compartilhamento de
+        # segredos da agregação segura [15] não são modelados. Com HE, o tamanho da cifra.
+        if self.he_backend is None:
+            efficiency["upload_bytes_per_client"] = 4.0 * state_to_vector(self.global_state).size
 
         if self.he_backend is not None:
             return self._compose_he_observation(
@@ -166,13 +194,15 @@ class FederatedServer:
             if u.vector is None:
                 raise ValueError("vetor ausente sem defesa de cifragem configurada")
             values[u.client_id] = u.vector
+        t0 = time.perf_counter()
         aggregate = self._weighted_mean(updates, values)
+        efficiency["aggregate_time_s"] = time.perf_counter() - t0
 
         individual = None
         mode = self.config.observation_mode
         if mode == "individual":
             individual = {cid: vec.copy() for cid, vec in values.items()}
-        elif mode != "aggregate":
+        elif mode not in ("aggregate", "partial"):
             raise ValueError(f"modo de observação desconhecido: {mode}")
 
         return RoundObservation(
@@ -223,7 +253,8 @@ class FederatedServer:
         }
         efficiency["ciphertext_sizes_bytes"] = sizes
         efficiency["ciphertext_bytes_mean"] = float(np.mean(list(sizes.values())))
-        efficiency["ckks_numeric_error_rel"] = numeric_error
+        efficiency["upload_bytes_per_client"] = efficiency["ciphertext_bytes_mean"]
+        self._evaluation_only["ckks_numeric_error_rel"] = numeric_error
 
         return RoundObservation(
             round_idx=round_idx,
@@ -243,8 +274,12 @@ class FederatedServer:
         on_round_end: Callable[[int, RoundObservation, dict], dict] | None = None,
         ground_truth_recorder: GroundTruthRecorder | None = None,
         on_client_end: Callable[[int, list[int], ClientUpdate], None] | None = None,
+        attack_until: int | None = None,
     ) -> list[RoundObservation]:
         """Executa o laço federado por `rounds` rodadas.
+
+        attack_until: o ataque só recebe as observações das primeiras `attack_until` rodadas (ele
+        acontece ali); o treino segue até o fim. None = observa todas.
 
         on_client_end(rodada, participantes, atualização): chamado após o treino local de cada
         participante (acompanhamento ao vivo); não altera o protocolo.
@@ -273,14 +308,20 @@ class FederatedServer:
             obs.efficiency["model_manipulated"] = manipulated
 
             if not frozen and obs.aggregate_vector is not None:
-                self.global_state = apply_delta(self.global_state, obs.aggregate_vector)
+                step = obs.aggregate_vector
+                if self.server_defense is not None:
+                    step, defense_meta = self.server_defense.transform_aggregate(step, round_idx)
+                    obs.efficiency.update(defense_meta)
+                self.global_state = apply_delta(self.global_state, step)
 
             self.history.append(obs)
 
             if ground_truth_recorder is not None:
                 ground_truth_recorder.record(obs, updates)
-            if attack is not None:
+            if attack is not None and (attack_until is None or round_idx < attack_until):
                 attack.observe(obs)
+            obs.efficiency.update(self._evaluation_only)
+            self._evaluation_only = {}
             if on_round_end is not None:
                 record = on_round_end(round_idx, obs, self.global_state) or {}
                 obs.efficiency.update(record)

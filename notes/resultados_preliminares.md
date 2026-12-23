@@ -1,5 +1,11 @@
 # Resultados preliminares do cenário controlado (outubro/2026)
 
+> **Registro histórico (2026-12-15).** Este arquivo é uma nota de trabalho de uma etapa
+> anterior e não é mais atualizado. Os números e as interpretações vigentes, conferidos na
+> revisão de 2026-12-15 (métricas corrigidas, testes pareados, atribuições revistas), estão em
+> `docs/guia_completo.md` e nos CSVs de `resultados_suites/`. Divergências entre este arquivo e
+> o guia se resolvem a favor do guia.
+
 Nota de trabalho para discussão com o orientador. Números reproduzíveis via
 `scripts/run_controlled.ps1`, `scripts/run_sensitivity.ps1` e
 `python scripts/collect_results.py` (tabela em `results/results_summary.csv`).

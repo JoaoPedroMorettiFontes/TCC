@@ -1,0 +1,59 @@
+# Objetivo 5 da proposta (servidor passivo x ativo), com sementes: o servidor que adultera o
+# modelo (módulo de impressão, Fowl et al. [18]) contra o servidor passivo honesto no mesmo
+# cenário, conforme o lote do cliente cresce; com vários passos locais; sob agregação segura
+# (o delta do alvo vem do isolamento); e contra uma verificação simples do lado do cliente
+# (recusar um modelo cuja primeira camada tem linhas quase iguais, estatística
+# first_layer_max_cos_*). As condições imprint_n64_noise* somam ruído às linhas para escapar
+# dessa verificação; não é a construção do artigo, que discute a verificação em [18, A.7].
+# Cenário da vitrine (20 clientes, MLP com 512 neurônios, 40 rodadas honestas e o modelo
+# congelado na 41a), com um passo local de lote completo (o cenário principal de [18]).
+name: gi_imprint
+base: plugins/gradient_inversion/configs/vitrine_gi_imprint.yaml
+seeds: 20
+reference: imprint_n64
+metrics: [imprint_recovered_frac, imprint_exact_frac, imprint_ssim, gain_imprint_ssim,
+          analytic_recovered_frac, analytic_exact_frac, analytic_ssim, gain_analytic_ssim,
+          first_layer_max_cos_sent, recovery_rel_l2_post, final_accuracy]
+conditions:
+  - name: passive_n16
+    set: {data.samples_per_client: 16, data.batch_size: 16, training.local_epochs: 1,
+          server.model_manipulation: false, attack.methods: [analytic]}
+  - name: imprint_n16
+    set: {data.samples_per_client: 16, data.batch_size: 16, training.local_epochs: 1}
+  - name: passive_n64
+    set: {training.local_epochs: 1, server.model_manipulation: false, attack.methods: [analytic]}
+  - name: imprint_n64       # referência
+    set: {training.local_epochs: 1}
+  - name: passive_n256
+    set: {data.samples_per_client: 256, data.batch_size: 256, training.local_epochs: 1,
+          server.model_manipulation: false, attack.methods: [analytic]}
+  - name: imprint_n256
+    set: {data.samples_per_client: 256, data.batch_size: 256, training.local_epochs: 1}
+  - name: imprint_n64_ep5   # cinco passos locais: a reconstrução vira aproximação ([18], seção 4.3)
+    set: {}
+  # agregação segura: 6 clientes em grupos aleatórios de 3; 30 rodadas honestas e 12 congeladas
+  # para que o isolamento recupere o delta do alvo (como agg_random_k3 em gi_regimes)
+  - name: passive_n64_secagg
+    set: {training.local_epochs: 1, data.num_clients: 6, training.rounds: 42,
+          server.freeze_after_round: 30, server.observation: aggregate,
+          server.model_manipulation: false, attack.methods: [analytic],
+          participation: {mode: random, subset_size: 3}, defense: {name: secure_agg}}
+  - name: imprint_n64_secagg
+    set: {training.local_epochs: 1, data.num_clients: 6, training.rounds: 42,
+          server.freeze_after_round: 30, server.observation: aggregate,
+          participation: {mode: random, subset_size: 3}, defense: {name: secure_agg}}
+  # ruído nas linhas da primeira camada (desvio relativo à entrada 1/d): cosseno esperado entre
+  # duas linhas de cerca de 1 / (1 + ruído^2): 0,9999; 0,999; 0,99; 0,92; 0,5; 0,1 (num modelo
+# honesto treinado, o maior cosseno entre linhas fica perto de 0,2)
+  - name: imprint_n64_noise0.01
+    set: {training.local_epochs: 1, attack.imprint_row_noise: 0.01}
+  - name: imprint_n64_noise0.03
+    set: {training.local_epochs: 1, attack.imprint_row_noise: 0.03}
+  - name: imprint_n64_noise0.1
+    set: {training.local_epochs: 1, attack.imprint_row_noise: 0.1}
+  - name: imprint_n64_noise0.3
+    set: {training.local_epochs: 1, attack.imprint_row_noise: 0.3}
+  - name: imprint_n64_noise1
+    set: {training.local_epochs: 1, attack.imprint_row_noise: 1.0}
+  - name: imprint_n64_noise3
+    set: {training.local_epochs: 1, attack.imprint_row_noise: 3.0}

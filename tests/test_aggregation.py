@@ -42,3 +42,44 @@ def test_delta_update_matches_weighted_average_states():
     expected = weighted_average([w0, s1, s2], np.array([0.0, 0.5, 0.5]))
     for key in expected:
         assert np.allclose(updated[key].numpy(), expected[key].numpy())
+
+
+def test_servidor_agrega_pelo_agregador_configurado():
+    """O caminho do servidor passa pelo agregador recebido (não por uma cópia da média)."""
+    from federated.aggregation import Aggregator
+    from federated.server import FederatedServer
+    from federated.types import ClientUpdate
+
+    class Marcador(Aggregator):
+        name = "marcador"
+
+        def __init__(self):
+            self.chamadas = 0
+
+        def aggregate(self, vectors, weights):
+            self.chamadas += 1
+            return FedAvg().aggregate(vectors, weights)
+
+    agregador = Marcador()
+    servidor = FederatedServer(global_state=OrderedDict(), clients={}, selector=None,
+                               aggregator=agregador)
+    ups = [ClientUpdate(0, 10, np.array([1.0, 2.0])), ClientUpdate(1, 30, np.array([5.0, 6.0]))]
+    media = servidor._weighted_mean(ups, {u.client_id: u.vector for u in ups})
+    assert agregador.chamadas == 1
+    assert np.allclose(media, (10 * ups[0].vector + 30 * ups[1].vector) / 40)
+
+
+def test_media_do_servidor_coincide_com_o_flower():
+    """A média ponderada da plataforma coincide com flwr.server.strategy.aggregate.aggregate,
+    a função que a estratégia FedAvg do Flower usa (diferença só de arredondamento)."""
+    import pytest
+
+    flwr_aggregate = pytest.importorskip("flwr.server.strategy.aggregate").aggregate
+    rng = np.random.default_rng(0)
+    base = rng.standard_normal(50)
+    n = [16, 40, 7]
+    deltas = [rng.standard_normal(50) * 1e-2 for _ in n]
+    # Flower agrega os pesos locais; a plataforma agrega os deltas e soma ao modelo global.
+    flower = flwr_aggregate([([base + d], ni) for d, ni in zip(deltas, n)])[0]
+    plataforma = base + FedAvg().aggregate(deltas, np.array(n, dtype=np.float64))
+    assert np.allclose(flower, plataforma, rtol=0, atol=1e-12)

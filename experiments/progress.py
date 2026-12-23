@@ -23,6 +23,8 @@ Tipos de evento usados pela plataforma (dados principais):
   membership   AUC do pertencimento (ataque e controle)
   done         diretório da execução e métricas finais
   error        mensagem e traceback
+Uma extensão pode emitir tipos próprios: a interface os guarda em state["other"][tipo], para o
+painel ao vivo dela (render_live, em plugins/README.md).
 """
 
 from __future__ import annotations

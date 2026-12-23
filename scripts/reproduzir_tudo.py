@@ -1,12 +1,12 @@
 """Reproduz todos os resultados do TCC com um único comando (Etapa 6).
 
 Uso:
-    python scripts/reproduzir_tudo.py --root D:/tcc_results --workers 5          # completo (~20 h)
-    python scripts/reproduzir_tudo.py --root D:/tcc_teste --workers 4 --rapido   # 2 sementes (~1 h)
+    python scripts/reproduzir_tudo.py --root results/suites --workers 5         # completo
+    python scripts/reproduzir_tudo.py --root results/teste --workers 4 --rapido   # 2 sementes (~1 h)
 
-Passos: (1) testes automatizados; (2) todas as suites de experiments/suites (fila com retomada;
-uma suite interrompida continua de onde parou); (3) relatório (tabelas com Mann-Whitney e
-Wilcoxon ajustados por Holm, figuras) em <saída>; (4) execuções de demonstração e galeria.
+Passos: (1) testes automatizados; (2) todas as suites, do núcleo e das extensões presentes (fila com
+retomada; uma suite interrompida continua de onde parou); (3) relatório (tabelas com Wilcoxon pareado
+ajustado por Holm, figuras) em <saída>; (4) execuções de demonstração e as figuras delas.
 A validação com o Flower (Linux/WSL) fica à parte: ver README.
 """
 
@@ -47,7 +47,7 @@ def main(argv=None) -> int:
         queue += ["--seeds", "2"]
     code = run(queue)
     run([py, "scripts/make_report.py", "--results", args.root, "--out", figs])
-    run([py, "scripts/demo_runs.py", "--figure", str(Path(figs) / "gi_galeria.png")])
+    run([py, "scripts/demo_runs.py", "--figures", figs])
     print(f"\nconcluído (fila: código {code}). Tabelas e figuras em {figs}")
     return code
 

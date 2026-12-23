@@ -1,0 +1,13 @@
+# Tarefa 3b: sobreposição dos grupos (tamanho k do subconjunto, N=5, 20 rodadas aleatórias).
+# k=1: servidor vê contribuições isoladas; k=5: participação completa (posto 1).
+name: sens_overlap
+base: plugins/contribution_isolation/configs/controlled_isolation_random.yaml
+seeds: 30
+reference: k3
+metrics: [mean_rel_l2_post, target_rel_l2_post, P_rank, P_condition]
+conditions:
+  - {name: k1, set: {participation.subset_size: 1, training.rounds: 20}}
+  - {name: k2, set: {participation.subset_size: 2, training.rounds: 20}}
+  - {name: k3, set: {participation.subset_size: 3, training.rounds: 20}}
+  - {name: k4, set: {participation.subset_size: 4, training.rounds: 20}}
+  - {name: k5_full, set: {participation.mode: full, training.rounds: 20}}

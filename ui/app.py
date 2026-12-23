@@ -1,10 +1,14 @@
 """Interface local da plataforma de ataques e defesas de privacidade em FL.
 
 Uso:  streamlit run ui/app.py
-Abas: início (modelo de ameaça e achados); configurar e executar; ao vivo (treino e ataque
-acompanhados enquanto rodam); resultados de uma execução (laboratório do isolamento, raio X
-da atualização, galerias de inversão); explorador de suites (distribuições, mapa de
-capacidade, curvas de DP); comparar execuções; guia completo; referências.
+Abas: início (vitrine do núcleo e das extensões); configurar e executar; ao vivo (treino e ataque
+acompanhados enquanto rodam); resultados de uma execução; explorador de suites (distribuições,
+mapa de capacidade, curvas de DP); comparar execuções; guia completo; referências.
+
+Nenhum ataque ou defesa tem código próprio neste arquivo. As opções, os campos e as descrições vêm do
+catálogo (experiments/catalog.py); os painéis de cada ataque, do módulo que ele declara em
+`interface` (attacks/model_inversion/interface.py e o interface.py de cada extensão). Ataque sem painel
+próprio é mostrado por _generic_attack_section.
 
 As execuções disparadas pela interface rodam num processo separado (ui/live.py) que grava
 eventos de progresso; a aba Ao vivo os lê a cada 1,5 s. TCC_UI_INLINE=1 roda no próprio
@@ -13,6 +17,7 @@ processo (bloqueante), como nos testes.
 
 from __future__ import annotations
 
+import json
 import os
 import sys
 from pathlib import Path
@@ -27,10 +32,13 @@ import pandas as pd  # noqa: E402
 import streamlit as st  # noqa: E402
 import yaml  # noqa: E402
 
+from experiments import catalog  # noqa: E402
 from ui import diagnostics as dg  # noqa: E402
 from ui import live  # noqa: E402
+from ui import preview  # noqa: E402
 from ui import services as svc  # noqa: E402
 from ui import viz  # noqa: E402
+from ui import widgets as w  # noqa: E402
 
 st.set_page_config(page_title="Privacidade em FL", layout="wide")
 st.title("Plataforma de ataques e defesas de privacidade em aprendizado federado")
@@ -39,6 +47,8 @@ st.caption(
     "deixa de funcionar, sempre com as condições explícitas e com controles."
 )
 
+DEFAULT_PRESET = "paper_replication"
+CORE_DATASETS = [n for n, c in catalog.datasets().items() if c.is_core]
 TAB_LABELS = ["Início", "Configurar e executar", "Ao vivo", "Resultados", "Explorar suites",
               "Comparar execuções", "Guia", "Referências"]
 # com chave, a aba ativa fica em st.session_state["aba"]: botões podem levar a outra aba
@@ -50,7 +60,7 @@ tab_home, tab_run, tab_live, tab_res, tab_suite, tab_cmp, tab_guide, tab_ref = s
 # reatribuídos aqui para sobreviver; a aba Configurar e executar é sempre desenhada (o
 # formulário nunca perde o que foi preenchido).
 for _key in ("res_run", "live_sel", "suite_name", "suite_metric", "guide_sec", "cmp_runs", "home_preset",
-             "vit_sel"):
+             "vit_core", "vit_ext"):
     if _key in st.session_state:
         st.session_state[_key] = st.session_state[_key]
 
@@ -62,167 +72,11 @@ def _default_choice(key: str, options: list, default) -> None:
         st.session_state[key] = default if default in options else options[0]
 
 
-def _stamp(path: Path) -> float:
-    """Marca de modificação de uma execução: invalida o cache quando algum arquivo muda."""
-    files = [path / f for f in ("summary.json", "attack_results.json", "attack_artifacts.npz",
-                                "rounds.csv", "observations.npz", "isolation_evolution.csv")]
-    return max((f.stat().st_mtime for f in files if f.exists()), default=0.0)
-
-
-@st.cache_data(max_entries=64, show_spinner=False)
-def _load_run_cached(path: str, stamp: float) -> dict:
-    return svc.load_run(Path(path))
-
-
-def _run(name: str) -> dict:
-    """Execução por nome (results/ ou cópia versionada), lida uma vez por versão dos arquivos."""
-    p = svc.run_path(name)
-    return _load_run_cached(str(p), _stamp(p))
-
-
-@st.cache_data(max_entries=32, show_spinner=False)
-def _derived_cached(path: str, stamp: float, what: str):
-    run = svc.load_run(Path(path))
-    return {"evo": viz.isolation_evolution, "part": viz.participation_long, "delta": viz.target_delta}[what](run)
-
-
-def _derived(run: dict, what: str):
-    """Isolamento a cada rodada, matriz P e delta do alvo: lêem os .npz pesados; uma vez por versão."""
-    return _derived_cached(str(run["dir"]), _stamp(Path(run["dir"])), what)
-
-# paleta categórica em ordem fixa (alvo, controle, terceiro) e neutro para referências/verdade
-SERIES = ["#2a78d6", "#eb6834", "#1baf7a"]
-NEUTRAL = "#8c8c8c"
 STATUS_PT = {"running": "rodando", "done": "concluída", "error": "erro", "interrupted": "interrompida"}
 
 
 def _idx(options: list, value, default: int = 0) -> int:
     return options.index(value) if value in options else default
-
-
-def _img(col, arr, caption, width=None, factor=3):
-    """Imagem em escala de cinza [0, 1] ampliada sem suavização."""
-    if arr is None:
-        return
-    a = np.asarray(arr)
-    up = viz.upscale(a, factor)
-    col.image(np.clip(up, 0, 1) if up.dtype != np.uint8 else up, caption=caption, clamp=True,
-              width=width or "content")
-
-
-def _finite(df: pd.DataFrame, col: str) -> pd.DataFrame:
-    """Só as linhas com valor numérico finito em `col` (NaN e infinito quebram o Vega)."""
-    d = df.copy()
-    d[col] = pd.to_numeric(d[col], errors="coerce")
-    return d[np.isfinite(d[col].to_numpy(dtype=float))]
-
-
-def _line(df: pd.DataFrame, x: str, y: str, title: str, xtitle: str, ytitle: str, log: bool = False,
-          color: str = SERIES[0], height: int = 220, vline: float | None = None,
-          hline: float | None = None, fmt: str = ".4g", domain: list | None = None,
-          zero: bool = False, ref: tuple[float, str] | None = None) -> alt.LayerChart | alt.Chart:
-    """Linha de uma série com dica ao passar o mouse; regras opcionais (congelamento, alvo).
-
-    domain fixa o eixo y (ex.: [0, 1] para acurácia). Sem domain, uma série constante ganha
-    folga em volta do valor (senão o eixo vira um traço com um rótulo só). ref = (valor, rótulo)
-    desenha uma referência rotulada, como o acaso.
-    """
-    df = _finite(df, y)
-    if log:
-        df = df[df[y] > 0]
-    if domain is not None:
-        scale = alt.Scale(type="log", domain=domain) if log else alt.Scale(domain=domain, clamp=True)
-    elif log:
-        scale = alt.Scale(type="log")
-    else:
-        scale = alt.Scale(zero=zero)
-        if len(df):
-            lo, hi = float(df[y].min()), float(df[y].max())
-            if hi - lo <= 1e-9 * max(1.0, abs(hi)):
-                pad = max(abs(hi) * 0.1, 1e-3)
-                scale = alt.Scale(domain=[0 if zero else lo - pad, hi + pad])
-    # rodadas e iterações são contagens: eixo só com inteiros (sem 1,5 rodada)
-    integer_x = len(df) > 0 and pd.api.types.is_integer_dtype(df[x])
-    xaxis = alt.Axis(tickMinStep=1, format="d") if integer_x else alt.Axis()
-    enc = dict(x=alt.X(f"{x}:Q", title=xtitle, axis=xaxis), y=alt.Y(f"{y}:Q", title=ytitle, scale=scale),
-               tooltip=[alt.Tooltip(f"{x}:Q", title=xtitle), alt.Tooltip(f"{y}:Q", title=ytitle, format=fmt)])
-    chart = alt.Chart(df).mark_line(color=color, strokeWidth=2, point=len(df) <= 60).encode(**enc)
-    layers = [chart]
-    if vline is not None:
-        layers.append(alt.Chart(pd.DataFrame({"v": [vline]})).mark_rule(
-            color=NEUTRAL, strokeDash=[4, 4]).encode(x="v:Q"))
-    if hline is not None:
-        layers.append(alt.Chart(pd.DataFrame({"h": [hline]})).mark_rule(
-            color=NEUTRAL, strokeDash=[4, 4]).encode(y="h:Q"))
-    if ref is not None and len(df):
-        rdf = pd.DataFrame({"h": [ref[0]], "t": [ref[1]], "x": [df[x].min()]})  # mesmo tipo do eixo x
-        layers.append(alt.Chart(rdf).mark_rule(color=NEUTRAL, strokeDash=[2, 3]).encode(y="h:Q"))
-        layers.append(alt.Chart(rdf).mark_text(align="left", dy=-6, fontSize=11, color=NEUTRAL).encode(
-            x="x:Q", y="h:Q", text="t:N"))
-    return alt.layer(*layers).properties(height=height, title=title)
-
-
-def _acc_chart(df: pd.DataFrame, x: str, y: str, title: str, num_classes: int = 10,
-               vline: float | None = None, height: int = 220):
-    """Acurácia sempre de 0 a 1, com o acaso marcado: o ruído em volta de 0,10 não vira serra."""
-    return _line(df, x, y, title, "rodada", "acurácia", vline=vline, height=height, domain=[0, 1],
-                 ref=(1.0 / num_classes, f"acaso ({1.0 / num_classes:.2f})"))
-
-
-def _loss_chart(df: pd.DataFrame, x: str, y: str, title: str, num_classes: int = 10,
-                vline: float | None = None, height: int = 220):
-    """Perda a partir do zero, com ln(classes) marcado; escala log automática se houver valores
-    explosivos (divergência). Devolve (gráfico, nota) e a nota explica o que foi feito."""
-    d = _finite(df, y)
-    dropped = len(df) - len(d)
-    note = f"{dropped} rodada(s) com perda não finita (NaN/inf) omitidas. " if dropped else ""
-    pos = d[y][d[y] > 0]
-    log = bool(len(pos) >= 2 and pos.max() / max(pos.median(), 1e-12) > 20)
-    if log:
-        note += "Valores muito acima da mediana: eixo em escala log."
-    chance = float(np.log(num_classes))
-    chart = _line(d, x, y, title, "rodada", "perda (log)" if log else "perda", vline=vline, height=height,
-                  log=log, zero=not log, ref=(chance, f"acaso (ln {num_classes} = {chance:.2f})"))
-    return chart, note
-
-
-def _bars(df: pd.DataFrame, x: str, y: str, title: str, ytitle: str, log: bool = False,
-           color: str | None = None, color_domain: list | None = None, color_range: list | None = None,
-           offset: str | None = None, height: int = 200, fmt: str = ".4g", tooltip: list | None = None):
-    """Barras; em escala log vira haste + ponto a partir de uma base (barras em log somem no Vega,
-    porque a base zero não existe em escala log)."""
-    d = _finite(df, y)
-    if log:
-        d = d[d[y] > 0]
-    tip = tooltip or [x, alt.Tooltip(f"{y}:Q", format=fmt)] + ([color] if color else [])
-    col = (alt.Color(f"{color}:N", scale=alt.Scale(domain=color_domain, range=color_range),
-                     legend=alt.Legend(title=None)) if color else alt.value(SERIES[0]))
-    enc = dict(x=alt.X(f"{x}:O", title=x), color=col, tooltip=tip)
-    if offset:
-        enc["xOffset"] = f"{offset}:N"
-    if not log:
-        return alt.Chart(d).mark_bar(cornerRadiusEnd=4).encode(
-            y=alt.Y(f"{y}:Q", title=ytitle), **enc).properties(height=height, title=title)
-    lo = float(d[y].min()) if len(d) else 1e-16
-    hi = float(d[y].max()) if len(d) else 1.0
-    base = 10 ** np.floor(np.log10(lo)) / 10
-    scale = alt.Scale(type="log", domain=[base, 10 ** np.ceil(np.log10(hi)) if hi > 0 else 1.0])
-    yenc = alt.Y(f"{y}:Q", title=ytitle, scale=scale)
-    rule = alt.Chart(d).mark_rule(strokeWidth=3).encode(y=yenc, y2=alt.datum(base), **enc)
-    dot = alt.Chart(d).mark_circle(size=110, opacity=1).encode(y=yenc, **enc)
-    return (rule + dot).properties(height=height, title=title)
-
-
-def _sci_columns(df: pd.DataFrame) -> dict:
-    """Colunas numéricas com valores minúsculos ou enormes em notação científica (2.16e-14 em vez
-    de 0.00000000000002)."""
-    cfg = {}
-    for c in df.columns:
-        v = pd.to_numeric(df[c], errors="coerce").abs()
-        v = v[np.isfinite(v) & (v > 0)]
-        if len(v) and (v.min() < 1e-3 or v.max() > 1e5):
-            cfg[c] = st.column_config.NumberColumn(c, format="%.2e")
-    return cfg
 
 
 _LEVEL_STYLE = {"erro": ("red", "Problema"), "aviso": ("orange", "Atenção"), "ok": ("green", "OK"),
@@ -242,14 +96,6 @@ def _diagnosis(findings: list, title: str = "Diagnóstico") -> None:
         st.markdown("\n".join(lines))
 
 
-def _mosaic_image(imgs, ncols: int = 8, factor: int = 3, signed: bool = False):
-    imgs = np.asarray(imgs)
-    shape = imgs.shape[1:] if imgs.ndim == 3 else (28, 28)
-    if signed:
-        return viz.upscale(viz.signed_mosaic(imgs, ncols=ncols, shape=shape, pad=1), factor)
-    return viz.upscale(viz.mosaic(imgs, ncols=ncols, shape=shape), factor)
-
-
 def _queue_progress() -> None:
     """Suites sendo produzidas agora (fila em segundo plano): feitas x previstas."""
     pending = viz.queue_status()
@@ -262,99 +108,6 @@ def _queue_progress() -> None:
     tail = viz.queue_log_tail(lines=1)
     if tail:
         st.caption("Fila: " + tail[-1])
-
-
-def _membership_chart(artifacts: dict, height: int = 200) -> None:
-    """Distribuições da queda de perda (pertencimento): membros x não membros, alvo x controle."""
-    scores = viz.membership_scores(artifacts or {})
-    if scores.empty:
-        return
-    scores = _finite(scores, "escore")
-    lo, hi = scores["escore"].quantile([0.01, 0.99]).tolist()
-    clipped = int(((scores["escore"] < lo) | (scores["escore"] > hi)).sum())
-    scores["escore"] = scores["escore"].clip(lo, hi)  # extremos vão para a borda, não esticam o eixo
-    # rótulos em linguagem direta: um ponto por foto, duas faixas (treino x nunca vista)
-    groups = {"membros (treino do alvo)": "fotos do treino do cliente", "não membros": "fotos que ele nunca viu"}
-    deltas = {"delta do alvo": "Com a atualização do cliente-alvo",
-              "delta de outro cliente (controle)": "Com a atualização de outro cliente (comparação)"}
-    scores["grupo"] = scores["grupo"].map(groups)
-    scores["delta"] = scores["delta"].map(deltas)
-    order_g, order_d = list(groups.values()), list(deltas.values())
-    dots = alt.Chart().mark_circle(size=60, opacity=0.75).encode(
-        x=alt.X("escore:Q", title="quanto a atualização melhorou o modelo naquela foto (queda da perda)"),
-        y=alt.Y("grupo:N", title=None, sort=order_g, axis=alt.Axis(labelLimit=240)),
-        yOffset=alt.YOffset("jitter:Q", scale=alt.Scale(domain=[-0.5, 1.5])),
-        color=alt.Color("grupo:N", scale=alt.Scale(domain=order_g, range=[SERIES[1], NEUTRAL]), legend=None),
-        tooltip=[alt.Tooltip("grupo:N", title="foto"), alt.Tooltip("escore:Q", title="melhora", format=".3f")],
-    ).transform_calculate(jitter="random()")
-    zero = alt.Chart().mark_rule(color=NEUTRAL, strokeDash=[3, 3]).encode(x=alt.datum(0))
-    chart = alt.layer(dots, zero, data=scores).properties(height=max(90, height // 2), width=720).facet(
-        row=alt.Row("delta:N", title=None, sort=order_d,
-                    header=alt.Header(labelAngle=0, labelAlign="left", labelAnchor="start", labelFontWeight="bold",
-                                      labelFontSize=12, labelOrient="top")))
-    st.altair_chart(chart)
-    st.caption("Cada ponto é uma foto. Com a atualização do cliente-alvo, as fotos do treino dele (laranja) ficam "
-               "mais à direita: o modelo melhorou mais justamente nelas, e é isso que denuncia o treino. Com a "
-               "atualização de outro cliente, as duas cores se misturam."
-               + (f" {clipped} valores extremos foram encostados na borda do eixo." if clipped else ""))
-
-
-def _model_inversion_rows(att: dict, artifacts: dict, classes: list, keys: tuple) -> list:
-    """Linhas (título, explicação, imagens, SSIM por classe) da inversão de modelo, uma coluna por classe."""
-    info = {
-        "real": ("Amostra real mais parecida",
-                 "a imagem do conjunto de avaliação da classe mais parecida com a reconstrução", None),
-        "loss": ("Inversão do modelo do alvo (loss-based)",
-                 "imagem otimizada até o modelo do cliente-alvo classificá-la como a classe (ataque do artigo)",
-                 ("loss",)),
-        "loss_control": ("Inversão do modelo global (controle)",
-                         "o mesmo ataque sobre o modelo global que o alvo recebeu, sem a atualização local "
-                         "dele", ("control", "loss")),
-        "naive": ("Inversão do modelo do alvo (naive)",
-                  "perturbações locais aceitas quando aumentam a confiança na classe", ("naive",)),
-        "naive_control": ("Naive sobre o modelo global (controle)",
-                          "o mesmo ataque naive sobre o modelo global que o alvo recebeu, sem a atualização "
-                          "local dele", ("control", "naive")),
-    }
-    rows = []
-    for key in keys:
-        imgs = [svc.inversion_images(artifacts, c)[key] for c in classes]
-        if all(i is None for i in imgs):
-            continue
-        stack = np.stack([np.clip(np.nan_to_num(i), 0, 1).ravel() if i is not None else np.full(784, np.nan)
-                          for i in imgs])
-        path = info[key][2]
-        ssim = None
-        if path:
-            ssim = []
-            for c in classes:
-                entry = (att.get("per_class") or {}).get(str(c)) or {}
-                for part in path:
-                    entry = (entry or {}).get(part) or {}
-                ssim.append(entry.get("ssim", float("nan")))
-        rows.append((info[key][0], info[key][1], stack, ssim,
-                     "SSIM com a amostra real mais parecida da classe (escala do artigo)"))
-    return rows
-
-
-def _labeled_rows(rows: list, factor: int = 3) -> None:
-    """Linhas de imagens com o nome à esquerda e o SSIM de cada coluna embaixo.
-
-    rows: (título, explicação, imagens [k, 784] ou None, SSIMs ou None[, rótulo do SSIM]). Colunas
-    alinhadas: a mesma amostra em todas as linhas; quadro cinza = o método não produziu candidato."""
-    for row in rows:
-        title, desc, imgs, ssim = row[:4]
-        ssim_label = row[4] if len(row) > 4 else "SSIM com a amostra real da coluna (1 = idêntica)"
-        if imgs is None:
-            continue
-        left, right = st.columns([1.3, 5], vertical_alignment="center")
-        left.markdown(f"**{title}**")
-        left.caption(desc)
-        pic = viz.mosaic(np.nan_to_num(np.asarray(imgs, dtype=np.float64), nan=0.82), len(imgs))
-        right.image(viz.upscale(pic, factor), width="content")
-        if ssim is not None:
-            right.caption(ssim_label + ": " + "   ".join(
-                f"{s:.2f}" if np.isfinite(s) else "sem" for s in np.asarray(ssim, dtype=float)))
 
 
 def _start_run() -> None:
@@ -388,239 +141,64 @@ def _open_in_results(run_name: str) -> None:
     st.session_state["aba"] = "Resultados"
 
 
-# cenários de vitrine (experiments/configs/vitrine_*.yaml, rodados por scripts/vitrine_runs.py).
-# Cada um responde, em linguagem direta, "o que o servidor consegue ver?". Linhas de fotos:
-# a de cima é sempre a foto original do cliente; as de baixo, o que o servidor reconstruiu.
-VITRINE = [
-    {"name": "vitrine_gi_individual", "short": "1. Servidor vê a atualização", "kind": "photos",
-     "title": "O servidor refaz as fotos de um cliente a partir da atualização que ele envia",
-     "story": "Cada um dos 20 clientes treina o modelo com 8 fotos suas e envia ao servidor só a "
-              "**atualização do modelo**: as fotos nunca saem do cliente. O servidor pega a atualização "
-              "do cliente 0 e tenta refazer as fotos dele.",
-     "rows": [("analytic", "Refeita pelo servidor", "método analítico (uma conta direta sobre a atualização)"),
-              ("matching", "Refeita pelo servidor", "método de casamento (ajusta fotos falsas até imitarem "
-                                                    "a atualização)")]},
-    {"name": "vitrine_gi_secure_agg", "short": "2. Agregação segura", "kind": "photos",
-     "title": "Agregação segura não impede: o servidor separa o cliente da soma",
-     "story": "Agora o servidor nunca vê a atualização de um cliente sozinha, só a **soma** das "
-              "atualizações dos clientes de cada rodada (agregação segura). Mas ele escolhe quem participa "
-              "de cada rodada e, combinando as somas de várias rodadas, obtém a atualização exata do "
-              "cliente 0. Com ela, refaz as mesmas fotos do cenário 1.",
-     "rows": [("analytic", "Refeita pelo servidor", "a partir da atualização separada da soma"),
-              ("matching", "Refeita pelo servidor", "método de casamento, mesma atualização")]},
-    {"name": "vitrine_gi_dp", "short": "3. Defesa com ruído (DP)", "kind": "photos",
-     "title": "Privacidade diferencial: com ruído na atualização, o servidor não refaz nada",
-     "story": "Mesmo cenário do 1, mas cada cliente soma um ruído aleatório à atualização antes de "
-              "enviar (privacidade diferencial). O servidor tenta o mesmo ataque e só obtém ruído.",
-     "rows": [("analytic", "Refeita pelo servidor", "método analítico, atualização com ruído"),
-              ("matching", "Refeita pelo servidor", "método de casamento, atualização com ruído")]},
-    {"name": "vitrine_isolation", "short": "4. Separar um cliente da soma", "kind": "isolation",
-     "title": "Como o servidor separa a atualização de um cliente das somas",
-     "story": "O servidor só vê, a cada rodada, a soma das atualizações de 3 clientes sorteados. Como o "
-              "modelo está congelado, cada cliente envia sempre a mesma atualização; juntando as somas de "
-              "várias rodadas, o servidor monta um sistema de equações e obtém a atualização de cada "
-              "cliente. O gráfico mostra o erro dessa estimativa: ele cai para quase zero quando há "
-              "rodadas suficientes. É esse passo que torna possível o cenário 2."},
-    {"name": "vitrine_mia", "short": "5. Quem estava no treino", "kind": "membership",
-     "title": "Pertencimento: o servidor descobre se uma foto estava no treino do cliente",
-     "story": "O servidor pega uma foto e pergunta: o cliente 0 treinou com ela? Ele compara o erro do "
-              "modelo nessa foto antes e depois da atualização do cliente. Fotos que o cliente usou no "
-              "treino (laranja) tendem a melhorar mais do que fotos que ele nunca viu (cinza)."},
-    {"name": "vitrine_gi_imprint", "short": "6. Servidor desonesto", "kind": "photos",
-     "title": "Servidor desonesto: adulterando o modelo, ele refaz quase todas as fotos",
-     "story": "Aqui cada cliente tem 64 fotos, o que normalmente atrapalha o ataque (as fotos se misturam "
-              "na atualização). O servidor desonesto envia aos clientes uma versão **adulterada** do "
-              "modelo, montada para separar as fotos uma a uma pelo brilho. A última linha mostra o que um "
-              "servidor honesto consegue no mesmo cenário.",
-     "rows": [("imprint", "Refeita pelo servidor desonesto", "com o modelo adulterado"),
-              ("passive", "Refeita por um servidor honesto", "mesmo cenário, modelo sem adulteração")]},
-    {"name": "vitrine_model_inversion", "short": "7. Ataque do artigo", "kind": "model_inversion",
-     "title": "O ataque do artigo SBSeg 2025 revela o dígito, não as fotos do cliente",
-     "story": "Neste ataque o servidor não refaz fotos a partir da atualização: ele pede ao modelo do "
-              "cliente que \"desenhe\" cada dígito de 0 a 9 (inversão de modelo). O artigo usa dois jeitos "
-              "de desenhar: o **loss-based**, que ajusta a imagem até o modelo reconhecer o dígito, e o "
-              "**naive**, que muda pixels ao acaso e fica com as mudanças que aumentam a certeza do modelo. "
-              "Para comparar, o servidor faz o mesmo com o **modelo global** que ele enviou ao cliente na "
-              "última rodada, antes de o cliente treinar com as fotos dele. Os dois modelos só diferem nesse "
-              "último treino do cliente. Nos dois ataques os desenhos saem iguais: eles mostram como o "
-              "modelo enxerga cada dígito, aprendido com as fotos de todos os clientes, e não as fotos "
-              "deste cliente."},
-]
-VITRINE_BY_NAME = {v["name"]: v for v in VITRINE}
+# --------------------------------------------------------------------------- prévia
+# a prévia acompanha a rolagem do formulário, com rolagem própria se não couber na janela
+PREVIEW_CSS = """<style>
+div[data-testid="stColumn"]:has([class*="st-key-previa"]) {position: sticky; top: 3.75rem; align-self: flex-start;
+  max-height: calc(100vh - 4.5rem); overflow-y: auto;}
+@media (max-width: 900px) {div[data-testid="stColumn"]:has([class*="st-key-previa"]) {position: static; max-height: none;}}
+</style>"""
 
 
-def _verdict(s: float) -> str:
-    """Uma palavra para a semelhança com a foto original (SSIM)."""
-    if not np.isfinite(s):
-        return "sem resultado"
-    if s >= 0.9:
-        return f"igual · {s:.2f}"
-    if s >= 0.5:
-        return f"parecida · {s:.2f}"
-    return f"não recuperada · {s:.2f}"
+def _dark() -> bool:
+    return st.context.theme.type == "dark"
 
 
-def _photo_grid(rows: list) -> None:
-    """Grade de fotos: uma linha por (nome, explicação, fotos [k, 784], legendas por foto).
-
-    Todas as linhas têm as mesmas colunas: a coluna j é a mesma foto do cliente em todas elas."""
-    k = max(len(r[2]) for r in rows if r[2] is not None)
-    for label, sub, imgs, caps in rows:
-        if imgs is None:
-            continue
-        cols = st.columns([2.2] + [1] * k, vertical_alignment="center")
-        cols[0].markdown(f"**{label}**")
-        if sub:
-            cols[0].caption(sub)
-        for j in range(k):
-            img = np.asarray(imgs[j], dtype=np.float64) if j < len(imgs) else None
-            if img is None or not np.isfinite(img).all():
-                cols[j + 1].caption("sem resultado")
-                continue
-            cols[j + 1].image(viz.upscale(np.clip(img.reshape(28, 28), 0, 1), 4),
-                              caption=caps[j] if caps else None, width="content")
+def _draw(svg: str) -> None:
+    """Mostra um desenho de ui/preview.py na cor de texto do tema em uso."""
+    st.html(preview.image_html(svg, dark=_dark()))
 
 
-def _vitrine_photos(spec: dict, run: dict, runs: pd.DataFrame) -> str:
-    """Cenários com fotos (inversão de gradientes). Devolve a linha de resultado."""
-    att = run["attack"]
-    grid = viz.aligned_reconstructions(run["artifacts"], k=8) if run["artifacts"] else None
-    if grid is None:
-        st.info("Esta execução não guardou as fotos.")
-        return ""
-    n_i = att.get("num_samples") or len(grid["truth"])
-    rows = [("Foto original do cliente", "fica no aparelho do cliente; o servidor nunca a recebe",
-             grid["truth"], [f"foto {j + 1}" for j in range(len(grid["truth"]))])]
-    result = ""
-    for method, label, sub in spec["rows"]:
-        if method == "passive":
-            hit = None
-            passive_runs = runs[runs["name"] == f"{spec['name']}_passivo"]
-            if not passive_runs.empty:
-                prun = _run(passive_runs["run"].iloc[0])
-                if prun["artifacts"]:
-                    hit = viz.candidates_for_truths(prun["artifacts"], grid["truth"])
-                rec_p = prun["attack"].get("analytic_recovered_frac")
-                if rec_p is not None:
-                    result += f"; servidor honesto: **{round(rec_p * n_i)} de {n_i}**"
-            imgs, ssim = (hit if hit else (None, None))
-        else:
-            imgs, ssim = grid.get(method), grid.get(f"{method}_ssim")
-        if imgs is None:
-            continue
-        rows.append((label, sub, imgs, [_verdict(s) for s in ssim]))
-    key = "imprint_recovered_frac" if att.get("imprint_recovered_frac") is not None else "analytic_recovered_frac"
-    rec = att.get(key) or 0.0
-    who = "o servidor desonesto" if key.startswith("imprint") else "o servidor"
-    result = f"**Resultado:** {who} refez **{round(rec * n_i)} de {n_i}** fotos do cliente" + result + "."
-    if n_i > 8:
-        result += f" Abaixo, 8 das {n_i} fotos, escolhidas da melhor para a pior reconstrução."
-    _photo_grid(rows)
-    st.caption("Embaixo de cada foto refeita: semelhança com a foto original da mesma coluna (SSIM, de 0 a 1; "
-               "a partir de 0.5 a foto foi recuperada, a partir de 0.9 é praticamente igual).")
-    return result
+@st.cache_data(max_entries=64, show_spinner=False)
+def _preview_data(text: str) -> tuple:
+    """(rodadas previstas, amostras por cliente, histograma de classes) de uma configuração em JSON."""
+    cfg = json.loads(text)
+    hist = preview.client_histogram(cfg)
+    return preview.schedule(cfg), hist.sum(axis=1), hist
 
 
-def _vitrine_model_inversion(spec: dict, run: dict) -> str:
-    att = run["attack"]
-    classes = sorted(int(c) for c in att.get("per_class", {}))
-    if not classes or not run["artifacts"]:
-        return ""
-
-    def ssims(path):
-        out = []
-        for c in classes:
-            entry = (att.get("per_class") or {}).get(str(c)) or {}
-            for part in path:
-                entry = (entry or {}).get(part) or {}
-            out.append(entry.get("ssim", float("nan")))
-        return out
-
-    def images(key):
-        imgs = [svc.inversion_images(run["artifacts"], c)[key] for c in classes]
-        return None if all(i is None for i in imgs) else np.stack(
-            [np.clip(np.nan_to_num(i), 0, 1).ravel() if i is not None else np.full(784, np.nan) for i in imgs])
-
-    _photo_grid([
-        ("Foto do cliente mais parecida", "a foto real de cada dígito que mais se parece com o desenho",
-         images("real"), [f"dígito {c}" for c in classes]),
-        ("Loss-based: desenhada pelo modelo do cliente", "1º ataque do artigo; o modelo depois do treino "
-         "do cliente na última rodada", images("loss"), [f"{s:.2f}" for s in ssims(("loss",))]),
-        ("Loss-based: desenhada pelo modelo global", "comparação: o mesmo modelo antes desse treino do "
-         "cliente", images("loss_control"), [f"{s:.2f}" for s in ssims(("control", "loss"))]),
-        ("Naive: desenhada pelo modelo do cliente", "2º ataque do artigo; o modelo depois do treino do "
-         "cliente na última rodada", images("naive"), [f"{s:.2f}" for s in ssims(("naive",))]),
-        ("Naive: desenhada pelo modelo global", "comparação: o mesmo modelo antes desse treino do "
-         "cliente", images("naive_control"), [f"{s:.2f}" for s in ssims(("control", "naive"))]),
-    ])
-    st.caption("Número embaixo de cada desenho: semelhança com a foto real do cliente mais parecida com ele, "
-               "naquele dígito (SSIM, de 0 a 1).")
-    parts = []
-    for method, name in (("loss", "loss-based"), ("naive", "naive")):
-        s, c = att.get(f"mean_ssim_{method}"), att.get(f"mean_ssim_{method}_control")
-        if s is not None and c is not None:
-            parts.append(f"{name}: {s:.2f} pelo modelo do cliente e {c:.2f} pelo modelo global")
-    if not parts:
-        return ""
-    return ("**Resultado:** semelhança média com fotos reais do cliente, " + "; ".join(parts) + ". Nos dois "
-            "ataques o treino do cliente não muda o desenho: ele vem do que o modelo global já sabia sobre "
-            "cada dígito, não das fotos do cliente. "
-            "O naive fica abaixo do loss-based porque produz imagens ruidosas, com o dígito apenas esboçado.")
+def _access_markdown(text: dict) -> None:
+    st.markdown("**O servidor vê:** " + "; ".join(text["vê"]) + "."
+                + ("  \n**Também:** " + "; ".join(text["pode"]) + "." if text["pode"] else "")
+                + (f"  \n**O alvo:** {text['alvo']}" if text["alvo"] else ""))
 
 
-def _vitrine_isolation(run: dict) -> str:
-    att = run["attack"]
-    evo = _derived(run, "evo")
-    if not evo.empty:
-        st.altair_chart(_line(evo.assign(erro_alvo=evo["erro_alvo"].clip(lower=1e-17)), "rodadas", "erro_alvo",
-                              "Erro da estimativa da atualização do cliente 0", "rodadas observadas pelo servidor",
-                              "erro (escala log)", log=True, height=220, fmt=".2e"), width="stretch")
-    err = att.get("mean_rel_l2_post")
-    if err is None:
-        return ""
-    return (f"**Resultado:** erro final de {err:.0e}, ou seja, a atualização obtida é igual à verdadeira até a "
-            "precisão do computador. O servidor nunca viu a atualização de nenhum cliente sozinha.")
+# --------------------------------------------------------------------------- início
+def _panels(kind_core: bool) -> list[tuple]:
+    """(componente, módulo de painéis) dos ataques ligados que trazem painéis próprios."""
+    comps = [c for c in catalog.attacks().values() if c.is_core == kind_core]
+    return [(c, m) for c in comps if (m := catalog.interface_of(c)) is not None]
 
 
-def _vitrine_membership(run: dict) -> str:
-    att = run["attack"]
-    _membership_chart(run["artifacts"], height=170)
-    auc, ctrl = att.get("mia_auc"), att.get("mia_auc_control")
-    if auc is None:
-        return ""
-    txt = (f"**Resultado:** o servidor acerta quem estava no treino com AUC de {auc:.2f} "
-           "(0.5 é chute, 1 é acerto total)")
-    if ctrl is not None:
-        txt += f"; usando a atualização de outro cliente, {ctrl:.2f}, perto do chute"
-    return txt + ". O sinal existe, mas é bem mais fraco que a reconstrução das fotos."
-
-
-def _vitrine() -> None:
-    runs = svc.list_runs()
-    latest = {v["name"]: runs[runs["name"] == v["name"]]["run"].iloc[0] for v in VITRINE
-              if not runs.empty and (runs["name"] == v["name"]).any()}
-    if not latest:
-        st.info("Nenhuma execução de vitrine ainda. Rode `python scripts/vitrine_runs.py` (cerca de 20 min) "
-                "para ver cada ataque no melhor caso e a defesa que o desfaz.")
+def _showcases(panels: list[tuple], runs: pd.DataFrame, key: str) -> None:
+    """Vitrine: um cenário por vez, entre os que os ataques trazem e já foram executados."""
+    latest = {} if runs.empty else runs.drop_duplicates("name").set_index("name")["run"].to_dict()
+    specs = {spec["name"]: (spec, mod) for _, mod in panels for spec in getattr(mod, "SHOWCASES", ())
+             if spec["name"] in latest}
+    if not specs:
+        st.info("Nenhuma execução de vitrine ainda. Rode `python scripts/vitrine_runs.py` para ver cada "
+                "ataque num cenário favorável a ele e a defesa que o enfraquece.")
         return
-    st.subheader("Vitrine: o que o servidor consegue descobrir")
-    options = [v["name"] for v in VITRINE if v["name"] in latest]
-    _default_choice("vit_sel", options, options[0])
-    name = st.radio("Cenário", options, key="vit_sel", horizontal=True, label_visibility="collapsed",
-                    format_func=lambda n: VITRINE_BY_NAME[n]["short"])
-    spec = VITRINE_BY_NAME[name]
-    run = _run(latest[name])
+    _default_choice(key, list(specs), next(iter(specs)))
+    name = st.radio("Cenário", list(specs), key=key, horizontal=True, label_visibility="collapsed",
+                    format_func=lambda n: specs[n][0]["short"])
+    spec, mod = specs[name]
+    run = w.load_run(latest[name])
     with st.container(border=True):
         st.markdown(f"#### {spec['title']}")
         st.markdown(spec["story"])
-        if spec["kind"] == "photos":
-            result = _vitrine_photos(spec, run, runs)
-        elif spec["kind"] == "model_inversion":
-            result = _vitrine_model_inversion(spec, run)
-        elif spec["kind"] == "isolation":
-            result = _vitrine_isolation(run)
-        else:
-            result = _vitrine_membership(run)
+        # execuções que o cenário usa: a própria e as de comparação, lidas só quando pedidas
+        result = mod.render_showcase(spec, _RunsByName(latest))
         if result:
             st.markdown(result)
         st.button("Ver esta execução completa na aba Resultados", key=f"vit::{name}",
@@ -632,18 +210,49 @@ def _vitrine() -> None:
                         f"- **Execução**: `{latest[name]}`")
 
 
-# --------------------------------------------------------------------------- início
+class _RunsByName(dict):
+    """{nome da configuração: execução mais recente}, carregada só na primeira consulta."""
+
+    def __init__(self, latest: dict):
+        super().__init__()
+        self._latest = latest
+
+    def __contains__(self, name) -> bool:
+        return name in self._latest
+
+    def __missing__(self, name):
+        self[name] = w.load_run(self._latest[name])
+        return self[name]
+
+    def get(self, name, default=None):
+        return self[name] if name in self else default
+
+
 def _render_home() -> None:
     st.markdown(
         "No aprendizado federado, vários clientes treinam um modelo juntos **sem enviar suas fotos**: "
         "cada um manda ao servidor só uma atualização do modelo. A plataforma mede o que um servidor "
-        "curioso ou desonesto consegue descobrir sobre as fotos a partir dessas atualizações, e quais "
-        "defesas impedem."
+        "curioso ou desonesto consegue descobrir a partir do modelo e dessas atualizações, e quanto cada "
+        "defesa protege e custa."
     )
-    _vitrine()
+    runs = svc.list_runs()
+    core, extensions = _panels(True), _panels(False)
+    for comp, mod in core:
+        st.subheader(comp.label)
+        _showcases([(comp, mod)], runs, "vit_core")
+        if hasattr(mod, "render_home"):
+            mod.render_home()
     with st.expander("Como a plataforma funciona: o que circula, o que o servidor vê e como navegar"):
         _home_overview()
-    _home_matrix()
+    if extensions:
+        st.subheader("Extensões")
+        st.caption("Outros ataques da literatura, acrescentados pela mesma interface que qualquer pessoa pode usar: "
+                   + "; ".join(c.label for c, _ in extensions) + ". Cada um fica numa pasta de plugins/ e pode ser "
+                   "desligado ou removido (aba Configurar e executar, Ataques e defesas disponíveis).")
+        _showcases(extensions, runs, "vit_ext")
+        for _, mod in extensions:
+            if hasattr(mod, "render_home"):
+                mod.render_home()
 
 
 def _home_overview() -> None:
@@ -651,43 +260,29 @@ def _home_overview() -> None:
     with c1:
         st.subheader("O que circula e o que o servidor vê")
         presets = svc.list_presets()
-        _default_choice("home_preset", list(presets), "gradient_inversion")
+        _default_choice("home_preset", list(presets), DEFAULT_PRESET)
         demo = st.selectbox("Cenário", list(presets), key="home_preset")
-        st.graphviz_chart(viz.threat_model_dot(svc.load_preset(demo)), width="stretch")
-        st.caption("Vermelho: informação útil ao atacante. Cinza: protegida por rodada. "
-                   "Tracejado azul: capacidades do servidor ativo.")
+        cfg = svc.load_preset(demo)
+        rounds, sizes = _preview_data(json.dumps(cfg, sort_keys=True))[:2]
+        used = [r for r in rounds if r.observed] or rounds
+        _draw(preview.scene_svg(cfg, used[-1]))
+        _access_markdown(preview.access_text(cfg, rounds, sizes))
     with c2:
         st.subheader("Como navegar")
         st.markdown(
             "1. **Configurar e executar**: escolha um cenário base e ajuste dados, modelo, treino, "
             "servidor, defesa e ataque. A execução roda em segundo plano.\n"
             "2. **Ao vivo**: acompanhe a execução enquanto roda: acurácia por rodada, quem "
-            "participa, o que o servidor vê, o posto de P e as reconstruções se formando.\n"
+            "participa, o que o servidor vê e as imagens do ataque se formando.\n"
             "3. **Resultados**: a execução completa, com controles e métricas finais.\n"
             "4. **Explorar suites**: distribuições sobre dezenas de sementes, com testes estatísticos.\n"
             "5. **Guia**: o documento que explica cada conceito, decisão e citação."
         )
         suites = viz.list_suites()
         st.metric("Suites com resultados", len(suites))
-        st.caption(f"Diretório de suites: {viz.SUITES_DIR}")
+        folder = Path(viz.SUITES_DIR)
+        st.caption(f"Pasta das suítes: {folder.relative_to(ROOT).as_posix() if folder.is_relative_to(ROOT) else folder}")
         _queue_progress()
-
-
-def _home_matrix() -> None:
-    surv = viz.survival_matrix()
-    if surv.empty:
-        st.info("A matriz **O que sobrevive a cada proteção** (o resumo dos achados) aparece aqui quando as "
-                "suites gi_regimes e mia_regimes tiverem resultados em "
-                f"`{viz.SUITES_DIR}`. Para produzi-las: `python scripts/run_queue.py gi_regimes mia_regimes "
-                "--root results/suites --workers 5` (cerca de 1 h com 5 processos).")
-    else:
-        st.subheader("O que sobrevive a cada proteção")
-        st.caption("Mediana sobre 30 sementes (suites gi_regimes e mia_regimes). Vermelho = vazamento. "
-                   "Pertencimento: AUC do ataque e do controle (outro cliente); a cor mede quanto o "
-                   "ataque supera o acaso e o controle. Na participação completa a AUC fica acima "
-                   "do acaso, mas igual à do controle: vaza a federação, não o cliente.")
-        st.dataframe(viz.survival_styler(surv), width="content",
-                     height=36 * (surv["regime"].nunique() + 1) + 4)
 
 
 with tab_home:
@@ -699,13 +294,15 @@ with tab_home:
 def _model_fields(base: dict, k, form: dict, form_errors: list) -> None:
     """Campos do bloco Modelo; mudam conforme o tipo escolhido."""
     bmodel = base.get("model") or {"name": "mlp"}
-    mname = st.selectbox("Arquitetura", svc.MODELS, _idx(svc.MODELS, bmodel.get("name", "mlp")),
-                         key=k("model"), help="; ".join(f"{m}: {h}" for m, h in svc.MODEL_HELP.items()))
+    names = svc.model_names()
+    mname = st.selectbox("Arquitetura", names, _idx(names, bmodel.get("name", "mlp")), key=k("model"),
+                         format_func=lambda n: svc.label_of("model", n))
     form["model_name"] = mname
     same = bmodel.get("name", "mlp") == mname
     src = bmodel if same else {}
     mk = lambda f: k(f"{mname}::{f}")  # noqa: E731  (campos por arquitetura)
-    st.caption(svc.MODEL_HELP[mname])
+    comp = svc.component("model", mname)
+    st.caption(comp.description + ("" if comp.is_core else f" Origem: {comp.origin}."))
 
     def dims_input(label, default, help_text, allow_empty=False):
         text = st.text_input(label, svc.dims_text(src.get("hidden_dims", default)), key=mk("hid"),
@@ -719,17 +316,20 @@ def _model_fields(base: dict, k, form: dict, form_errors: list) -> None:
             form_errors.append(f"{label}: use inteiros positivos separados por vírgula")
             return None
 
-    if mname == "mlp":
+    if not comp.is_core:  # modelo de extensão: os campos são os parâmetros que ele declara
+        form["model_params"] = {p.key: _param_widget(p, catalog.get_path(src, p.key), mk(p.key), form_errors)
+                                for p in comp.params}
+    elif mname == "mlp":
         form["hidden_dims"] = dims_input(
             "Camadas ocultas (neurônios por camada)", [10],
-            "ex.: 10 (artigo SBSeg 2025), 100, ou 256, 128 para duas camadas; camadas largas vazam "
+            "ex.: 10 (cenário de [12]), 100, ou 256, 128 para duas camadas; camadas largas vazam "
             "mais por amostra")
         form["activation"] = st.selectbox("Ativação", svc.ACTIVATIONS,
                                           _idx(svc.ACTIVATIONS, src.get("activation", "relu")), key=mk("act"),
                                           help="sigmoid é a do DLG original (suave); relu é o padrão")
         inits = ["default", "paper"]
         form["init"] = st.selectbox("Inicialização", inits, _idx(inits, src.get("init", "default")),
-                                    key=mk("init"), help="paper: N(0; 0,01) e viés nulo, como no artigo")
+                                    key=mk("init"), help="paper: N(0; 0,01) e viés nulo, como em [12]")
     elif mname == "cnn":
         text = st.text_input("Canais das convoluções", svc.dims_text(src.get("channels", [8, 16])),
                              key=mk("ch"), help="uma camada por valor; cada uma é seguida de MaxPool 2x2")
@@ -747,12 +347,16 @@ def _model_fields(base: dict, k, form: dict, form_errors: list) -> None:
         form["hidden_dims"] = dims_input("Camadas ocultas do modelo-base", [100],
                                          "o modelo-base é pré-treinado uma vez e fica em cache")
         form["pretrain_dataset"] = st.selectbox(
-            "Pré-treino em", svc.DATASETS, _idx(svc.DATASETS, src.get("pretrain_dataset", "fashion_mnist")),
+            "Pré-treino em", CORE_DATASETS, _idx(CORE_DATASETS, src.get("pretrain_dataset", "fashion_mnist")),
             key=mk("pre"), help="o modelo público que os clientes adaptam")
         if mname == "lora_mlp":
             form["rank"] = st.number_input("Posto do LoRA (r)", 1, 256, int(src.get("rank", 4)), key=mk("rank"),
                                            help="só os adaptadores A (r x entrada) e B (saída x r) são "
                                                 "treinados e enviados")
+            layers = ["all", "first"]
+            form["lora_layers"] = st.selectbox(
+                "Camadas com adaptador", layers, _idx(layers, src.get("lora_layers", "all")), key=mk("ll"),
+                help="all: todas as camadas densas; first: só a primeira (as demais ficam congeladas)")
     preview = svc.model_summary(svc.apply_form(base, {k2: v for k2, v in form.items() if v is not None})["model"]) \
         if not form_errors else None
     if preview:
@@ -760,195 +364,358 @@ def _model_fields(base: dict, k, form: dict, form_errors: list) -> None:
                    .replace(",", "."))
 
 
+
+# --------------------------------------------------------------------------- campos do catálogo
+def _param_widget(p, current, key: str, form_errors: list):
+    """Um campo da interface para o parâmetro `p` (experiments/catalog.py, Param)."""
+    value = p.default if current is None else current
+    label, help_text = p.label, p.help or None
+    if p.kind == "bool":
+        return st.checkbox(label, bool(value), key=key, help=help_text)
+    if p.kind == "int":
+        lo = int(p.min) if p.min is not None else None
+        hi = int(p.max) if p.max is not None else None
+        v = int(value or 0)
+        v = max(lo, v) if lo is not None else v
+        return int(st.number_input(label, lo, hi, v, key=key, help=help_text))
+    if p.kind == "float":
+        v = float(value or 0.0)
+        fmt = "%.4g" if (v and abs(v) < 1e-3) else "%.4f"
+        return float(st.number_input(label, None if p.min is None else float(p.min),
+                                     None if p.max is None else float(p.max), v, format=fmt, key=key,
+                                     help=help_text))
+    if p.kind == "choice":
+        options = list(p.choices)
+        return st.selectbox(label, options, _idx(options, value), key=key, help=help_text)
+    if p.kind == "multichoice":
+        options = list(p.choices)
+        chosen = [v for v in (value or []) if v in options]
+        return st.multiselect(label, options, chosen, key=key, help=help_text)
+    if p.kind == "int_list":
+        text = st.text_input(label, svc.dims_text(value or []), key=key, help=help_text)
+        try:
+            return svc.parse_dims(text)
+        except ValueError:
+            form_errors.append(f"{label}: use inteiros positivos separados por vírgula")
+            return None
+    return st.text_input(label, "" if value is None else str(value), key=key, help=help_text)
+
+
+def _component_picker(kind: str, title: str, base: dict, k, form: dict, form_errors: list) -> None:
+    """Seletor de ataque ou defesa e os campos dos parâmetros que o componente declara.
+
+    Tudo vem do catálogo (experiments/catalog.py): núcleo e extensões aparecem do mesmo jeito, sem
+    lista fixa na tela.
+    """
+    names = svc.attack_names() if kind == "attack" else svc.defense_names()
+    block = base.get(kind) or {}
+    current = block.get("name", "none")
+    if current not in names:
+        st.warning(f"{title.lower()} '{current}' do cenário não está no catálogo (extensão ausente?)")
+    none_label = "Nenhum" if kind == "attack" else "Nenhuma"
+
+    def fmt(n):
+        comp = svc.component(kind, n)
+        return none_label if comp is None else f"{comp.label} ({n})"
+
+    name = st.selectbox(title, names, _idx(names, current), key=k(kind), format_func=fmt)
+    form[kind] = name
+    comp = svc.component(kind, name)
+    if comp is None:
+        st.caption("Sem ataque: só o treinamento federado." if kind == "attack"
+                   else "Sem defesa: cada delta chega em claro.")
+        return
+    st.caption(comp.description + (f" Referências: {comp.references}." if comp.references else "")
+               + ("" if comp.is_core else f" Origem: {comp.origin}."))
+    src = block if current == name else {}
+    values: dict = {}
+    pk = lambda key: k(f"{kind}::{name}::{key}")  # noqa: E731  (campos por componente)
+    basic = [p for p in comp.params if not p.advanced]
+    advanced = [p for p in comp.params if p.advanced]
+    for p in basic:
+        values[p.key] = _param_widget(p, catalog.get_path(src, p.key), pk(p.key), form_errors)
+    if advanced:
+        with st.expander("Parâmetros avançados"):
+            for p in advanced:
+                values[p.key] = _param_widget(p, catalog.get_path(src, p.key), pk(p.key), form_errors)
+    form[f"{kind}_params"] = {key: v for key, v in values.items() if v is not None}
+
+
+def _toggle_component(kind: str, name: str, key: str) -> None:
+    catalog.set_enabled(kind, name, bool(st.session_state[key]))
+
+
+def _catalog_panel() -> None:
+    """Lista do catálogo com liga e desliga por componente e a busca de extensões novas."""
+    st.caption("Desmarque para desligar um componente: ele e os cenários que o usam somem da interface e não "
+               "rodam, sem apagar nada. A escolha fica em plugins/desativados.yaml.")
+    columns = st.columns(2)
+    for col, kind, title, comps in ((columns[0], "attack", "Ataques", catalog.attacks(True)),
+                                    (columns[1], "defense", "Defesas", catalog.defenses(True))):
+        col.markdown(f"**{title}**")
+        for comp in comps.values():
+            key = f"on::{kind}::{comp.name}"
+            st.session_state[key] = catalog.is_enabled(kind, comp.name)
+            col.checkbox(f"{comp.label} (`{comp.name}`)", key=key, help=comp.description,
+                         on_change=_toggle_component, args=(kind, comp.name, key))
+            col.caption(comp.origin[0].upper() + comp.origin[1:]
+                        + (f". {comp.references}" if comp.references else ""))
+    others = [f"{title}: " + ", ".join(c.label + ("" if c.is_core else f" ({c.origin})") for c in comps.values())
+              for title, comps in (("**Modelos**", catalog.models()), ("**Conjuntos de dados**", catalog.datasets()))]
+    st.markdown("  \n".join(others))
+    st.caption("Para acrescentar um ataque, uma defesa, um modelo ou um conjunto de dados, crie um arquivo .py ou "
+               "uma pasta em plugins/ que registre o componente (register_attack, register_defense, register_model "
+               "ou register_dataset, de experiments/catalog.py) e clique em Procurar extensões novas: ele aparece aqui e nos seletores abaixo. Para remover, apague o "
+               "arquivo ou a pasta. Mudanças numa extensão já carregada exigem reiniciar a interface. Exemplos e "
+               "instruções: plugins/README.md.")
+    if st.button("Procurar extensões novas em plugins/", key="rescan_plugins"):
+        novos = catalog.rescan_plugins()
+        st.toast(f"{len(novos)} extensão(ões) nova(s) carregada(s)" if novos else "nenhuma extensão nova")
+        if novos:
+            st.rerun()
+    for ref, err in catalog.PLUGIN_ERRORS.items():
+        st.error(f"Extensão com erro, não carregada: {ref}: {err}")
+
+
+# --------------------------------------------------------------------------- prévia (continuação)
+def _participation_chart(rounds: list, cfg: dict, chosen: int):
+    """Rodadas x clientes, com as cores da cena; com muitas rodadas, uma janela em volta da escolhida."""
+    n = int(cfg["data"]["num_clients"])
+    span = max(20, 3000 // n)
+    lo = 0 if len(rounds) <= span else min(max(0, chosen - span // 2), len(rounds) - span)
+    shown = rounds[lo:lo + span]
+    df = pd.DataFrame([{"rodada": r.index + 1, "cliente": c, "situação": preview.STATUS_TEXT[r.status(c)]}
+                       for r in shown for c in range(n)])
+    names = [preview.STATUS_TEXT[s] for s in preview.STATUS_COLOR]
+    gap = alt.Scale(paddingInner=0.12, paddingOuter=0.06)
+    x = alt.X("rodada:O", title="rodada", scale=gap, axis=alt.Axis(labelOverlap=True, labelAngle=0))
+    y = alt.Y("cliente:O", title="cliente", scale=gap, axis=alt.Axis(labelOverlap=True))
+    heat = alt.Chart(df).mark_rect().encode(
+        x=x, y=y,
+        color=alt.Color("situação:N", scale=alt.Scale(domain=names, range=list(preview.STATUS_COLOR.values())),
+                        legend=None),
+        opacity=alt.condition(alt.datum["situação"] == preview.STATUS_TEXT["fora"], alt.value(0.18), alt.value(1.0)),
+        tooltip=["rodada", "cliente", "situação"])
+    mark = alt.Chart(df[df["rodada"] == chosen + 1]).mark_rect(
+        fill=None, stroke="#fafafa" if _dark() else "#262730", strokeWidth=1.8).encode(x=x, y=y)
+    return (heat + mark).properties(height=int(min(320, 60 + 18 * n)))
+
+
+def _preview_inputs(cfg: dict, errors: list) -> tuple | None:
+    """Dados das duas prévias; None (com aviso) enquanto a configuração não puder ser desenhada."""
+    try:
+        return (*_preview_data(json.dumps(cfg, sort_keys=True)), preview.network_svg(cfg))
+    except Exception as exc:  # noqa: BLE001  (configuração inválida: o erro já aparece no formulário)
+        st.info("A prévia aparece quando a configuração estiver válida." + ("" if errors else f" ({exc})"))
+        return None
+
+
+def _preview_model(cfg: dict, errors: list) -> None:
+    """Ao lado da parte 1: a rede e os dados de cada cliente."""
+    st.html(PREVIEW_CSS)
+    st.markdown("### Prévia: rede e dados")
+    data = _preview_inputs(cfg, errors)
+    if data is None:
+        return
+    st.caption("Muda a cada campo ao lado, sem treinar.")
+    hist, net = data[2:]
+    st.markdown("**A rede que cada cliente treina**")
+    _draw(net)
+    st.markdown("**Os dados de cada cliente**")
+    df = pd.DataFrame([{"cliente": c, "classe": j, "amostras": int(v)} for c, row in enumerate(hist)
+                       for j, v in enumerate(row)])
+    st.altair_chart(alt.Chart(df).mark_rect(stroke="white", strokeWidth=0.4).encode(
+        x=alt.X("cliente:O", title="cliente", axis=alt.Axis(labelOverlap=True, labelAngle=0)),
+        y=alt.Y("classe:O", title="classe"),
+        color=alt.Color("amostras:Q", scale=alt.Scale(scheme="blues"), title="amostras"),
+        tooltip=["cliente", "classe", "amostras"]).properties(height=240), width="stretch")
+    st.download_button("Baixar a rede (SVG)", preview.standalone_svg(net), "rede.svg", "image/svg+xml", key="dl_net")
+
+
+def _preview_server(cfg: dict, errors: list) -> None:
+    """Ao lado da parte 2: quem participa, o que circula e o que o servidor vê."""
+    st.markdown("### Prévia: servidor e clientes")
+    data = _preview_inputs(cfg, errors)
+    if data is None:
+        return
+    rounds, sizes = data[:2]
+    st.caption("Calculada com as mesmas funções da execução, sem treinar.")
+    total = len(rounds)
+    last = max((r.index for r in rounds if r.observed), default=total - 1) + 1
+    if not 1 <= st.session_state.get("prev_round", 0) <= total:
+        st.session_state["prev_round"] = last
+    chosen = (st.slider("Rodada mostrada", 1, total, key="prev_round") if total > 1 else 1) - 1
+    scene = preview.scene_svg(cfg, rounds[chosen])
+    _draw(scene)
+    _access_markdown(preview.access_text(cfg, rounds, sizes))
+    st.markdown("**Quem participa em cada rodada**")
+    st.altair_chart(_participation_chart(rounds, cfg, chosen), width="stretch")
+    freeze = int((cfg.get("server") or {}).get("freeze_after_round") or 0)
+    notes = [f"modelo congelado a partir da rodada {freeze + 1}"] if freeze and freeze < total else []
+    if (cfg.get("attack") or {}).get("attack_round"):
+        notes.append(f"o ataque usa o que foi visto até a rodada {last}")
+    if notes:
+        text = "; ".join(notes)
+        st.caption(text[0].upper() + text[1:] + ".")
+    st.download_button("Baixar a rodada (SVG)", preview.standalone_svg(scene), "rodada.svg", "image/svg+xml",
+                       key="dl_scene")
+
+
 with tab_run:
-    presets = svc.list_presets()
-    names = list(presets)
-    default_preset = names.index("controlled_isolation_random") if "controlled_isolation_random" in names else 0
-    preset = st.selectbox("Cenário base (preset YAML)", names, index=default_preset, key="preset",
-                          help="ponto de partida; todos os campos abaixo podem ser alterados. vitrine_*: "
-                               "cada ataque no melhor caso para o atacante (veja a página inicial)")
+    names = list(svc.list_presets())
+    _default_choice("preset", names, DEFAULT_PRESET)
+    preset = st.selectbox("Cenário base (preset YAML)", names, key="preset",
+                          help="ponto de partida; todos os campos abaixo podem ser alterados. Primeiro os do "
+                               "núcleo, depois os que cada extensão traz")
     base = svc.load_preset(preset)
     k = lambda field: f"{preset}::{field}"  # noqa: E731  (chaves por preset: trocar preset recarrega defaults)
+    with st.expander(f"Ataques e defesas disponíveis ({len(catalog.attacks())} ataques, "
+                     f"{len(catalog.defenses())} defesas ligados)"):
+        _catalog_panel()
     form: dict = {}
     form_errors: list[str] = []
 
-    st.markdown("##### 1. Dados, modelo e treino local")
-    c1, c2, c3 = st.columns(3)
-    with c1:
-        st.subheader("Dados")
-        form["name"] = st.text_input("Nome da execução", base["experiment"]["name"], key=k("name"))
-        form["seed"] = st.number_input("Semente", 0, 10**6, int(base["experiment"].get("seed", 0)), key=k("seed"))
-        form["dataset"] = st.selectbox(
-            "Conjunto de dados", svc.DATASETS, _idx(svc.DATASETS, base["data"].get("dataset", "mnist")), key=k("ds"),
-            help="mnist: dígitos; fashion_mnist: roupas; kmnist: caracteres japoneses cursivos (todos 28x28)")
-        form["num_clients"] = st.number_input("Clientes", 2, 50, int(base["data"]["num_clients"]), key=k("n"))
-        form["samples_per_client"] = st.number_input(
-            "Amostras por cliente", 1, 5000, int(base["data"].get("samples_per_client", 50)), key=k("spc"))
-        form["partition"] = st.selectbox(
-            "Partição", svc.PARTITIONS, _idx(svc.PARTITIONS, base["data"].get("partition", "iid")), key=k("part"),
-            help="iid: blocos disjuntos; random_overlap: sorteio por cliente (artigo); dirichlet: rótulos "
-                 "desbalanceados entre clientes")
-        if form["partition"] == "dirichlet":
-            form["dirichlet_alpha"] = st.number_input(
-                "alpha de Dirichlet", 0.01, 100.0, float(base["data"].get("dirichlet_alpha", 0.5)),
-                format="%.2f", key=k("alpha"), help="menor = clientes mais desbalanceados")
-        form["batch_size"] = st.number_input(
-            "Tamanho do lote", 1, 5000, int(base["data"].get("batch_size", 16)), key=k("bs"))
-    with c2:
-        st.subheader("Modelo")
-        _model_fields(base, k, form, form_errors)
-    with c3:
-        st.subheader("Treino local")
-        form["rounds"] = st.number_input("Rodadas", 1, 500, int(base["training"]["rounds"]), key=k("rounds"))
-        form["local_epochs"] = st.number_input(
-            "Épocas locais", 1, 50, int(base["training"].get("local_epochs", 5)), key=k("ep"))
-        form["lr"] = st.number_input(
-            "Taxa de aprendizado", 0.0001, 5.0, float(base["training"].get("lr", 0.1)), format="%.4f", key=k("lr"))
-        form["momentum"] = st.number_input(
-            "Momento do SGD", 0.0, 0.99, float(base["training"].get("momentum", 0.0) or 0.0), format="%.2f",
-            key=k("mom"), help="a inversão de gradientes supõe SGD sem momento")
-        devices = ["cpu", "cuda"]
-        form["device"] = st.selectbox("Dispositivo", devices,
-                                      _idx(devices, base["training"].get("device", "cpu")), key=k("dev"))
+    col_form1, col_prev1 = st.columns([7, 5], gap="large")
+    col_form2, col_prev2 = st.columns([7, 5], gap="large")
 
-    st.markdown("##### 2. Servidor, defesa e ataque")
-    c4, c5, c6 = st.columns(3)
-    with c4:
-        st.subheader("Servidor e participação")
-        mode = base.get("participation", {}).get("mode", "full")
-        form["participation"] = st.selectbox(
-            "Seleção de participantes", svc.PARTICIPATION_MODES, _idx(svc.PARTICIPATION_MODES, mode), key=k("pmode"))
-        form["subset_size"] = st.number_input(
-            "Tamanho do subconjunto (random/rotation)", 1, 50,
-            int(base.get("participation", {}).get("subset_size", 3)), key=k("subset"))
-        if form["participation"] == "batch_partition":
-            form["group_size"] = st.number_input(
-                "Tamanho do lote fixo de clientes", 1, 50, int(base.get("participation", {}).get("group_size", 2)),
-                key=k("gsz"), help="defesa de Só et al. (2023): clientes do mesmo lote sempre juntos")
-            form["groups_per_round"] = st.number_input(
-                "Lotes por rodada", 1, 50, int(base.get("participation", {}).get("groups_per_round", 1)), key=k("gpr"))
-        srv = base.get("server", {})
-        form["observation"] = st.selectbox(
-            "Observação do servidor", svc.OBSERVATIONS, _idx(svc.OBSERVATIONS, srv.get("observation", "individual")),
-            key=k("obs"), help="individual: vê cada delta; aggregate: vê só a média ponderada")
-        form["keep_global_fixed"] = st.checkbox(
-            "Modelo global fixo (servidor ativo)", bool(srv.get("keep_global_fixed", False)), key=k("fix"),
-            help="o servidor descarta os agregados desde a rodada 0: o delta de cada cliente se repete "
-                 "(condição 1 do isolamento), mas a rede NÃO aprende. Para treinar e depois atacar, "
-                 "desmarque e use Congelar modelo global após a rodada")
-        form["freeze_after_round"] = st.number_input(
-            "Congelar modelo global após a rodada (0 = não congela)", 0, 500,
-            int(srv.get("freeze_after_round") or 0), key=k("frz"),
-            help="aquecimento com todos os clientes; depois modelo fixo e composição de grupos")
-        form["active_composition"] = st.checkbox(
-            "Composição ativa dos grupos (servidor ativo)", bool(srv.get("active_composition", False)), key=k("act"))
-        form["model_manipulation"] = st.checkbox(
-            "Adulterar o modelo enviado (servidor ativo, Fowl et al. [18])",
-            bool(srv.get("model_manipulation", False)), key=k("manip"),
-            help="nas rodadas congeladas o servidor envia aos clientes uma primeira camada fabricada que separa "
-                 "as amostras por faixas de brilho (método imprint do ataque gradient_inversion). O modelo "
-                 "global avaliado não muda. Extensão do modelo de ameaça: o servidor deixa de seguir o protocolo")
+    with col_form1:
+        st.markdown("### 1. Dados, modelo e treino local")
+        c1, c2 = st.columns(2)
+        with c1:
+            st.markdown("##### Dados")
+            form["name"] = st.text_input("Nome da execução", base["experiment"]["name"], key=k("name"))
+            form["seed"] = st.number_input("Semente", 0, 10**6, int(base["experiment"].get("seed", 0)), key=k("seed"))
+            datasets = svc.dataset_names()
+            form["dataset"] = st.selectbox(
+                "Conjunto de dados", datasets, _idx(datasets, base["data"].get("dataset", "mnist")), key=k("ds"),
+                format_func=lambda n: svc.label_of("dataset", n), help="todos com imagens 28x28 e 10 classes")
+            dcomp = svc.component("dataset", form["dataset"])
+            if dcomp.params:
+                src = base["data"].get("dataset_params") if base["data"].get("dataset") == form["dataset"] else None
+                form["dataset_params"] = {
+                    p.key: _param_widget(p, catalog.get_path(src or {}, p.key), k(f"ds::{dcomp.name}::{p.key}"),
+                                         form_errors) for p in dcomp.params}
+            form["num_clients"] = st.number_input("Clientes", 2, 50, int(base["data"]["num_clients"]), key=k("n"))
+            form["samples_per_client"] = st.number_input(
+                "Amostras por cliente", 1, 5000, int(base["data"].get("samples_per_client", 50)), key=k("spc"))
+            form["partition"] = st.selectbox(
+                "Partição", svc.PARTITIONS, _idx(svc.PARTITIONS, base["data"].get("partition", "iid")), key=k("part"),
+                help="iid: blocos disjuntos; random_overlap: sorteio por cliente (como em [12]); dirichlet: rótulos "
+                     "desbalanceados entre clientes")
+            if form["partition"] == "dirichlet":
+                form["dirichlet_alpha"] = st.number_input(
+                    "alpha de Dirichlet", 0.01, 100.0, float(base["data"].get("dirichlet_alpha", 0.5)),
+                    format="%.2f", key=k("alpha"), help="menor = clientes mais desbalanceados")
+            form["batch_size"] = st.number_input(
+                "Tamanho do lote", 1, 5000, int(base["data"].get("batch_size", 16)), key=k("bs"))
+        with c2:
+            st.markdown("##### Modelo")
+            _model_fields(base, k, form, form_errors)
+            st.markdown("##### Treino local")
+            form["rounds"] = st.number_input("Rodadas", 1, 500, int(base["training"]["rounds"]), key=k("rounds"))
+            form["local_epochs"] = st.number_input(
+                "Épocas locais", 1, 50, int(base["training"].get("local_epochs", 5)), key=k("ep"))
+            form["lr"] = st.number_input(
+                "Taxa de aprendizado", 0.0001, 5.0, float(base["training"].get("lr", 0.1)), format="%.4f",
+                key=k("lr"))
+            form["momentum"] = st.number_input(
+                "Momento do SGD", 0.0, 0.99, float(base["training"].get("momentum", 0.0) or 0.0), format="%.2f",
+                key=k("mom"), help="0 = SGD simples, como em [12]")
+            devices = ["cpu", "cuda"]
+            form["device"] = st.selectbox("Dispositivo", devices,
+                                          _idx(devices, base["training"].get("device", "cpu")), key=k("dev"))
 
-    with c5:
-        st.subheader("Defesa")
-        dname = (base.get("defense") or {}).get("name", "none")
-        form["defense"] = st.selectbox("Defesa", svc.DEFENSES, _idx(svc.DEFENSES, dname), key=k("def"),
-                                       help="dp_local: ruído no delta; secure_agg: máscaras pareadas; "
-                                            "he_ckks: cifra CKKS (exige observação aggregate)")
-        if form["defense"] == "dp_local":
-            dp = (base.get("defense") or {}).get("dp", {})
-            form["noise_scale"] = st.number_input(
-                "noise_scale (sigma)", 0.0, 5.0, float(dp.get("noise_scale", 0.0)), format="%.4f", key=k("ns"))
-            conv = ["relative_delta", "absolute"]
-            form["dp_convention"] = st.selectbox(
-                "Convenção de DP", conv, _idx(conv, dp.get("convention", "relative_delta")), key=k("conv"),
-                help="absolute: ruído N(0, noise_scale) nos pesos (artigo SBSeg 2025); relative_delta: "
-                     "sigma proporcional à norma do delta")
-            form["clip_norm"] = st.number_input(
-                "Recorte L2 do delta (0 = sem recorte)", 0.0, 1000.0, float(dp.get("clip_norm") or 0.0),
-                format="%.3f", key=k("clip"), help="limita a norma do delta antes do ruído (base do DP-SGD)")
-        elif form["defense"] == "he_ckks":
-            he = (base.get("defense") or {}).get("he", {})
-            degs = [4096, 8192, 16384]
-            form["poly_modulus_degree"] = st.selectbox(
-                "Grau do polinômio (N)", degs, _idx(degs, int(he.get("poly_modulus_degree", 8192))), key=k("pmd"),
-                help="N/2 valores por bloco cifrado; N maior = mais segurança e cifras maiores")
-            form["global_scale_bits"] = st.number_input(
-                "Bits da escala", 20, 60, int(he.get("global_scale_bits", 40)), key=k("gsb"))
-        elif form["defense"] == "secure_agg":
-            st.caption("Máscaras pareadas que se cancelam na soma: o servidor só vê o agregado de cada rodada.")
-        else:
-            st.caption("Sem defesa: cada delta chega em claro.")
+    with col_form2:
+        st.markdown("### 2. Servidor, defesa e ataque")
+        c4, c5 = st.columns(2)
+        with c4:
+            st.markdown("##### Acesso do servidor")
+            srv = base.get("server", {})
+            form["observation"] = st.selectbox(
+                "O que o servidor vê a cada rodada", svc.OBSERVATIONS,
+                _idx(svc.OBSERVATIONS, srv.get("observation", "individual")), key=k("obs"),
+                format_func=lambda o: svc.OBSERVATION_LABELS[o],
+                help="o modelo global ele sempre tem. Agregação segura e cifra homomórfica escondem cada envio, "
+                     "qualquer que seja a escolha aqui; em alguns clientes, a exceção são os que ele vê")
+            if form["observation"] == "partial":
+                ids = list(range(int(form["num_clients"])))
+                form["visible_clients"] = st.multiselect(
+                    "Clientes que o servidor vê", ids, [c for c in srv.get("visible_clients") or [1] if c in ids],
+                    key=k("vis"), help="por exemplo, clientes em conluio com ele: entregam o próprio modelo, com ou "
+                                       "sem agregação segura")
+            st.caption("Servidor ativo: o que ele faz além de olhar")
+            form["keep_global_fixed"] = st.checkbox(
+                "Modelo global fixo (servidor ativo)", bool(srv.get("keep_global_fixed", False)), key=k("fix"),
+                help="o servidor descarta os agregados desde a rodada 0: o delta de cada cliente se repete "
+                     "(condição 1 do isolamento), mas a rede NÃO aprende. Para treinar e depois atacar, "
+                     "desmarque e use Congelar modelo global após a rodada")
+            form["freeze_after_round"] = st.number_input(
+                "Congelar modelo global após a rodada (0 = não congela)", 0, 500,
+                int(srv.get("freeze_after_round") or 0), key=k("frz"),
+                help="aquecimento com todos os clientes; depois modelo fixo e composição de grupos")
+            form["active_composition"] = st.checkbox(
+                "Composição ativa dos grupos (servidor ativo)", bool(srv.get("active_composition", False)),
+                key=k("act"))
+            manipulators = [c.label for c in catalog.attacks().values() if c.extra.get("manipulates_model")]
+            if manipulators or srv.get("model_manipulation"):  # só com um ataque ligado que use a capacidade
+                form["model_manipulation"] = st.checkbox(
+                    "Adulterar o modelo enviado (servidor ativo)", bool(srv.get("model_manipulation", False)),
+                    key=k("manip"),
+                    help="nas rodadas congeladas o servidor envia aos clientes um modelo fabricado pelo ataque, e não "
+                         "o modelo global, que não muda. Extensão do modelo de ameaça: o servidor deixa de seguir o "
+                         f"protocolo. Usado por: {'; '.join(manipulators) or 'nenhum ataque ligado'}")
+            st.markdown("##### Participação")
+            part = base.get("participation", {})
+            form["participation"] = st.selectbox(
+                "Seleção de participantes", svc.PARTICIPATION_MODES,
+                _idx(svc.PARTICIPATION_MODES, part.get("mode", "full")), key=k("pmode"),
+                format_func=lambda m: svc.PARTICIPATION_LABELS[m])
+            if form["participation"] in ("random", "rotation"):
+                form["subset_size"] = st.number_input(
+                    "Clientes por rodada", 1, 50, int(part.get("subset_size", 3)), key=k("subset"))
+            if form["participation"] == "fixed_group":
+                form["group"] = st.text_input(
+                    "Clientes do grupo fixo (ids separados por vírgula)",
+                    ", ".join(str(c) for c in part.get("group", [0, 1, 2])), key=k("grp"),
+                    help="o mesmo grupo participa de toda rodada")
+            if form["participation"] == "batch_partition":
+                form["group_size"] = st.number_input(
+                    "Tamanho do lote fixo de clientes", 1, 50, int(part.get("group_size", 2)),
+                    key=k("gsz"), help="defesa de So et al. (2023): clientes do mesmo lote sempre juntos")
+                form["groups_per_round"] = st.number_input(
+                    "Lotes por rodada", 1, 50, int(part.get("groups_per_round", 1)), key=k("gpr"))
 
-    with c6:
-        st.subheader("Ataque")
-        atk = base.get("attack") or {}
-        aname = atk.get("name", "none")
-        form["attack"] = st.selectbox("Ataque", svc.ATTACKS, _idx(svc.ATTACKS, aname), key=k("atk"))
-        if form["attack"] != "none":
-            form["target_client"] = st.number_input(
-                "Cliente-alvo", 0, 49, int(atk.get("target_client", 0) or 0), key=k("tgt"))
-        if form["attack"] == "model_inversion":
-            form["methods"] = st.multiselect(
-                "Métodos de inversão", ["loss", "naive"], atk.get("methods", ["loss", "naive"]), key=k("meth"))
-            form["target_classes"] = st.multiselect(
-                "Classes-alvo (vazio = todas)", list(range(10)), atk.get("target_classes") or [], key=k("cls"))
-            form["inversion_iterations"] = st.number_input(
-                "Iterações máximas da inversão", 10, 20000,
-                int((atk.get("loss_params") or {}).get("iterations", 3000)), key=k("it"))
-        if form["attack"] == "gradient_inversion":
-            gi_default = ([m for m in atk.get("methods", svc.GI_DEFAULT_METHODS) if m in svc.GI_METHODS]
-                          or svc.GI_DEFAULT_METHODS)
-            form["gi_methods"] = st.multiselect(
-                "Métodos (gradientes)", svc.GI_METHODS, gi_default, key=k("gim"),
-                help="analytic: dW_j / db_j (Phong et al. [7]); matching: casamento de atualização (DLG [4], "
-                     "Geiping [5]); imprint: servidor que adultera o modelo enviado (Fowl et al. [18]), exige "
-                     "Adulterar o modelo enviado e congelamento")
-            form["gi_labels"] = st.selectbox(
-                "Rótulos do atacante", svc.GI_LABELS, _idx(svc.GI_LABELS, atk.get("labels", "inferred")), key=k("gil"),
-                help="inferred: pelo viés da saída (iDLG); known: oráculo; optimize: rótulos suaves (DLG)")
-            inits = ["random", "analytic"]
-            form["gi_init"] = st.selectbox("Inicialização", inits, _idx(inits, atk.get("init", "random")), key=k("gii"))
-            mp = atk.get("matching_params") or {}
-            form["matching_iterations"] = st.number_input(
-                "Iterações do casamento", 10, 5000, int(mp.get("iterations", 500)), key=k("gmi"))
-            form["average_individual"] = st.checkbox(
-                "Média das observações repetidas (modelo fixo)", bool(atk.get("average_individual", False)),
-                key=k("gavg"))
-            with st.expander("Parâmetros avançados do casamento"):
-                form["matching_lr"] = st.number_input("Taxa do Adam", 0.0001, 1.0, float(mp.get("opt_lr", 0.1)),
-                                                      format="%.4f", key=k("gml"))
-                form["matching_tv"] = st.number_input("Peso da variação total", 0.0, 1.0, float(mp.get("tv", 1e-3)),
-                                                      format="%.4f", key=k("gtv"), help="prior de imagem suave")
-                form["matching_objective"] = st.selectbox(
-                    "Objetivo", svc.GI_OBJECTIVES, _idx(svc.GI_OBJECTIVES, mp.get("objective", "cosine_layer")),
-                    key=k("gob"), help="cosine_layer: 1 - cosseno por camada (padrão)")
-                form["success_ssim"] = st.number_input(
-                    "SSIM mínimo para contar como recuperada", 0.1, 1.0, float(atk.get("success_ssim", 0.5)),
-                    format="%.2f", key=k("gss"))
-        if form["attack"] in ("model_inversion", "gradient_inversion"):
-            form["controls"] = st.checkbox(
-                "Rodar controles (outro cliente, imagem em branco)", bool(atk.get("controls", True)), key=k("ctl"),
-                help="sem controles não se separa o sinal do cliente do efeito do modelo global")
+        with c5:
+            st.markdown("##### Defesa")
+            _component_picker("defense", "Defesa", base, k, form, form_errors)
+            st.markdown("##### Ataque")
+            _component_picker("attack", "Ataque", base, k, form, form_errors)
+            if form["attack"] != "none":
+                form["attack_round"] = st.number_input(
+                    "Rodada do ataque (0 = depois da última)", 0, 500,
+                    int((base.get("attack") or {}).get("attack_round") or 0), key=k("atk_round"),
+                    help="o ataque usa só o que o servidor viu até o fim desta rodada, contando a partir de 1; o "
+                         "treino continua até o fim. Serve para comparar um ataque cedo com um ataque tarde")
 
-    cfg = svc.apply_form(base, {key: v for key, v in form.items() if v is not None}) if not form_errors else base
-    errors, warnings = svc.validate_config(cfg)
-    errors = form_errors + errors
-    st.markdown(f"**Resumo**: {svc.config_summary(cfg)}")
-    for msg in errors:
-        st.error(msg)
-    for msg in warnings:
-        st.warning(msg)
-    d1, d2 = st.columns([3, 2])
-    with d1:
-        st.graphviz_chart(viz.threat_model_dot(cfg), width="stretch")
-    with d2:
+        cfg = svc.apply_form(base, {key: v for key, v in form.items() if v is not None}) if not form_errors else base
+        errors, warnings = svc.validate_config(cfg)
+        errors = form_errors + errors
+        st.markdown(f"**Resumo**: {svc.config_summary(cfg)}")
+        for msg in errors:
+            st.error(msg)
+        for msg in warnings:
+            st.warning(msg)
         with st.expander("Configuração efetiva (YAML)"):
             text = yaml.safe_dump(cfg, sort_keys=False, allow_unicode=True)
             st.code(text, language="yaml")
             st.download_button("Baixar YAML", text, file_name=f"{cfg['experiment']['name']}.yaml",
                                mime="text/yaml", key="dl_yaml",
                                help="roda igual pela linha de comando: python main.py --config arquivo.yaml")
+
+    with col_prev1, st.container(key="previa_rede"):
+        _preview_model(cfg, errors)
+    with col_prev2, st.container(key="previa_servidor"):
+        _preview_server(cfg, errors)
 
     st.session_state["_cfg_to_run"] = cfg  # o callback do botão lê a configuração daqui
     st.button("Executar experimento", type="primary", disabled=bool(errors), key="run_btn", on_click=_start_run,
@@ -1005,13 +772,16 @@ def _live_setup(state: dict) -> None:
             f"- **Modelo**: {summ['desc']} ({setup.get('num_params', 0):,} parâmetros enviados)\n"
             f"- **Treino local**: {setup['local_epochs']} épocas, lr {setup['lr']}, lote {setup['batch_size']} "
             f"({dg.steps_per_round(dg.facts_from_setup(setup))} passos de SGD por cliente por rodada)\n"
-            f"- **Servidor**: observa `{setup['observation']}`, participação `{setup['participation']}`"
+            f"- **Servidor**: observa `{setup['observation']}`"
+            + (f" (clientes {', '.join(map(str, setup['visible_clients']))})" if setup.get("visible_clients") else "")
+            + f", participação `{setup['participation']}`"
             + (f", congela após a rodada {setup['freeze_after_round']}" if setup.get("freeze_after_round") else "")
             + (", modelo fixo" if setup.get("keep_global_fixed") else "")
             + (", composição ativa" if setup.get("active_composition") else "") + "\n"
             f"- **Defesa**: {dtext}\n"
             f"- **Ataque**: {setup['attack']}"
             + (f" sobre o cliente {setup['target_client']}" if setup.get("target_client") is not None else "")
+            + (f", com o que foi visto até a rodada {setup['attack_round']}" if setup.get("attack_round") else "")
         )
         hist = live.class_hist_frame(state)
         if not hist.empty:
@@ -1024,7 +794,7 @@ def _live_setup(state: dict) -> None:
         imgs = live.target_images(state)
         if imgs is not None and len(imgs):
             labels = setup.get("target_labels") or []
-            st.image(_mosaic_image(imgs, ncols=16, factor=2), width="content",
+            st.image(w.mosaic_image(imgs, ncols=16, factor=2), width="content",
                      caption=f"Verdade: amostras do cliente-alvo (rótulos {' '.join(map(str, labels))}). "
                              "O ataque não as lê; aparecem só para comparar com as reconstruções.")
 
@@ -1042,9 +812,9 @@ def _live_training(state: dict, d: Path) -> None:
     freeze = setup.get("freeze_after_round")
     ncls = int((setup.get("model") or {}).get("num_classes", 10))
     t1, t2 = st.columns(2)
-    t1.altair_chart(_acc_chart(df, "rodada", "acurácia", "Acurácia do modelo global no teste", ncls,
+    t1.altair_chart(w.acc_chart(df, "rodada", "acurácia", "Acurácia do modelo global no teste", ncls,
                                vline=freeze), width="stretch")
-    loss_chart, loss_note = _loss_chart(df, "rodada", "perda", "Perda no teste (entropia cruzada)", ncls,
+    loss_chart, loss_note = w.loss_chart(df, "rodada", "perda", "Perda no teste (entropia cruzada)", ncls,
                                         vline=freeze)
     t2.altair_chart(loss_chart, width="stretch")
     if loss_note:
@@ -1077,7 +847,7 @@ def _live_training(state: dict, d: Path) -> None:
         imgs = live.view_images(ev)
         if imgs is not None:
             factor = 3 if imgs.shape[-1] >= 20 else 10
-            st.image(_mosaic_image(imgs, ncols=10, factor=factor, signed=True), width="content")
+            st.image(w.mosaic_image(imgs, ncols=10, factor=factor, signed=True), width="content")
             st.caption(f"**O que o servidor vê na rodada {ev['round']}**: {ev.get('view_label')}, "
                        f"{ev.get('view_desc')}. Vermelho positivo, azul negativo, branco zero; cada quadro na "
                        "sua escala. Com o delta em claro e poucas amostras, as linhas já lembram as imagens "
@@ -1089,15 +859,15 @@ def _live_training(state: dict, d: Path) -> None:
                            "mortos, que não recebem gradiente; é o sintoma típico de taxa de aprendizado alta "
                            "demais para o lote.")
         norms = live.norms_frame(ev)
-        norms = _finite(norms, "norma") if not norms.empty else norms
+        norms = w.finite(norms, "norma") if not norms.empty else norms
         if not norms.empty:
             domain = ["visível ao servidor", "verdade (oculta)"]
             pos = norms["norma"][norms["norma"] > 0]
             nlog = bool(len(pos) >= 2 and pos.max() / pos.min() > 100)
-            st.altair_chart(_bars(norms, "cliente", "norma",
+            st.altair_chart(w.bars(norms, "cliente", "norma",
                                   f"Tamanho do delta de cada participante (rodada {ev['round']})",
                                   "norma L2 (log)" if nlog else "norma L2", log=nlog, color="fonte",
-                                  color_domain=domain, color_range=[SERIES[0], NEUTRAL], offset="fonte",
+                                  color_domain=domain, color_range=[w.SERIES[0], w.NEUTRAL], offset="fonte",
                                   height=180), width="stretch")
             if nlog:
                 st.caption("Normas em escalas muito diferentes (mais de 100 vezes): eixo em escala log.")
@@ -1109,116 +879,28 @@ def _live_training(state: dict, d: Path) -> None:
                 st.caption("Azul: o que o servidor recebe. Cinza: a verdade antes de qualquer defesa, medida "
                            "pela plataforma (com DP as duas diferem pelo ruído).")
 
-    iso = df.dropna(subset=["posto"]) if "posto" in df else pd.DataFrame()
-    if setup.get("observation") == "aggregate" and not iso.empty:
-        st.markdown("#### Isolamento multi-rodada (o que o servidor calcula a cada rodada)")
-        n = int(iso["clientes_vistos"].max())
-        i1, i2 = st.columns(2)
-        i1.altair_chart(_line(iso, "rodada", "posto", "Posto da matriz P acumulada", "rodada", "posto de P",
-                              hline=n, fmt="d"), width="stretch")
-        if iso["erro_isolamento"].notna().any():
-            i2.altair_chart(_line(iso.assign(erro_isolamento=iso["erro_isolamento"].clip(lower=1e-17)),
-                                  "rodada", "erro_isolamento", "Erro relativo L2 do delta isolado do alvo",
-                                  "rodada", "erro (log)", log=True, fmt=".2e"), width="stretch")
-        last = iso.iloc[-1]
-        err = last.get("erro_isolamento")
-        fixed = setup.get("keep_global_fixed") or setup.get("freeze_after_round")
-        txt = (f"G_hat = pinv(P) A. Posto {int(last['posto'])} de {n} clientes (linha tracejada): "
-               "enquanto o posto é menor, o alvo não se separa dos demais. ")
-        if err is not None and np.isfinite(err) and err < 1e-6:
-            txt += ("O posto atingiu o total e o erro caiu para a precisão de máquina: o servidor tem o "
-                    "delta do alvo, mesmo sem vê-lo. ")
-        elif not fixed:
-            txt += ("Aqui o erro não cai: o modelo global muda a cada rodada, então o delta de cada "
-                    "cliente muda e pinv(P) A mistura rodadas diferentes (condição 1 violada). ")
-        st.caption(txt + "O erro usa a verdade (medição da plataforma, não do atacante).")
+    mod = catalog.interface_of(catalog.provider("isolate_updates"))
+    if setup.get("observation") in ("aggregate", "partial") and hasattr(mod, "render_live_rounds"):
+        mod.render_live_rounds(state)
 
 
 def _live_attack(state: dict) -> None:
-    setup = state.get("setup") or {}
-    attack = setup.get("attack", "none")
-    imprint = state.get("imprint") or {}
-    if attack == "none" or not (state["analytic"] or imprint or state["matching"] or state["inversion"]
-                                or state["done"]):
+    """Painel ao vivo do ataque (render_live do interface.py dele), depois das rodadas de treino."""
+    name = (state.get("setup") or {}).get("attack", "none")
+    started = any(state[k] for k in ("analytic", "imprint", "matching", "inversion", "other", "membership"))
+    if name == "none" or not (started or state["done"]):
         return
-    st.markdown(f"#### Ataque: {attack}")
-    truth = live.target_images(state)
-    for tag in ("alvo", "controle"):
-        an = state["analytic"].get(tag)
-        mt = state["matching"].get(tag)
-        im = imprint.get(tag)
-        if not an and not mt and not im:
-            continue
-        who = "cliente-alvo" if tag == "alvo" else "controle (delta de outro cliente, comparado com o alvo)"
-        st.markdown(f"**{tag.capitalize()}**: {who}")
-        if an:
-            imgs = live.progress.decode_images(an.get("images"))
-            if imgs is None:
-                st.caption("Analítico: zero candidatos (sem camada densa com viés na entrada, ou sinal nulo).")
-            else:
-                st.image(_mosaic_image(imgs, ncols=16, factor=2), width="content",
-                         caption=f"Analítico (Phong et al. [7]): {an['count']} candidatos x = dW_j / db_j da "
-                                 "primeira camada, os de maior |db_j| primeiro.")
-        if im:
-            imgs = live.progress.decode_images(im.get("images"))
-            if imgs is not None:
-                st.image(_mosaic_image(imgs, ncols=16, factor=2), width="content",
-                         caption=f"Imprint (servidor que adultera o modelo, Fowl et al. [18]): {im['count']} faixas "
-                                 "de brilho com amostra; cada candidato é (dW_i - dW_i+1) / (db_i - db_i+1).")
-        if mt and mt["last"]:
-            ev = mt["last"]
-            g1, g2, g3 = st.columns([2, 2, 3])
-            rec = live.progress.decode_images(ev.get("images"))
-            n = int(ev.get("n") or len(rec))
-            g1.image(_mosaic_image(rec, ncols=4, factor=2), width="content",
-                     caption=f"Casamento: iteração {ev['it']} de {ev['iterations']}")
-            if truth is not None and tag == "alvo":
-                g2.image(_mosaic_image(truth[:min(n, 16)], ncols=4, factor=2), width="content",
-                         caption="Verdade (para comparar; a ordem não corresponde)")
-            curve = pd.DataFrame(mt["curve"], columns=["iteração", "perda"])
-            g3.altair_chart(_line(curve, "iteração", "perda", "Perda de casamento (1 - cosseno por camada)", "iteração",
-                                  "perda (log)", log=True, height=260,
-                                  color=SERIES[0] if tag == "alvo" else SERIES[1]), width="stretch")
-        res = state["results"].get(tag)
-        if res:
-            keys = [("analytic_ssim", "SSIM analítico"), ("matching_ssim", "SSIM do casamento"),
-                    ("analytic_recovered_frac", "recuperadas (analítico)"),
-                    ("matching_recovered_frac", "recuperadas (casamento)"),
-                    ("imprint_recovered_frac", "recuperadas (imprint)")]
-            cols = st.columns(5)
-            for col, (key, label) in zip(cols, [kv for kv in keys if res.get(kv[0]) is not None]):
-                v = res[key]
-                col.metric(label, f"{100 * v:.0f}%" if "recovered" in key else f"{v:.3f}")
-    mem = state.get("membership")
-    if mem:
-        c = st.columns(3)
-        ctrl = mem.get("control_auc")
-        c[0].metric("Pertencimento: AUC", f"{mem['auc']:.3f}",
-                    f"{mem['auc'] - ctrl:+.3f} vs controle" if ctrl is not None else None,
-                    help="0,5 = acaso. O controle aplica o mesmo teste ao delta de outro cliente.")
-        if ctrl is not None:
-            c[1].metric("AUC do controle", f"{ctrl:.3f}")
-
-    if state["inversion"]:
-        classes = sorted({key[1] for key in state["inversion"]})
-        rows = sorted({(key[0], key[2]) for key in state["inversion"]}, key=lambda r: (r[0] != "alvo", r[1]))
-        grid = []
-        for tag, method in rows:
-            for cls in classes:
-                ev = (state["inversion"].get((tag, cls, method)) or {}).get("last")
-                img = live.progress.decode_images(ev.get("image")) if ev else None
-                grid.append(img[0] if img is not None else np.ones((28, 28)))
-        st.image(_mosaic_image(np.stack(grid), ncols=len(classes), factor=3), width="content",
-                 caption="Inversão de modelo, uma coluna por classe (" + ", ".join(map(str, classes)) + "); "
-                         "linhas: " + "; ".join(f"{t} / {m}" for t, m in rows) + ". O controle inverte o "
-                         "modelo global sem a atualização do cliente: se as linhas se parecem, a imagem vem "
-                         "do modelo global, não da atualização do alvo.")
-        current = max(state["inversion"].items(), key=lambda kv: kv[1]["last"].get("t", 0))
-        (tag, cls, method), inv = current
-        curve = pd.DataFrame(inv["curve"], columns=["iteração", "valor"])
-        label = "perda" if method == "loss" else "confiança"
-        st.altair_chart(_line(curve, "iteração", "valor", f"{tag}: {method}, classe {cls}", "iteração", label,
-                              log=method == "loss", height=180), width="stretch")
+    comp = svc.component("attack", name)
+    st.markdown(f"#### Ataque: {comp.label if comp else name}")
+    mod = catalog.interface_of(comp)
+    if hasattr(mod, "render_live"):
+        mod.render_live(state)
+    for ev in {e.get("group"): e for e in state["other"].get("comparison", [])}.values():
+        # ataque sem painel próprio que emite progress.emit("comparison", ...): a última imagem de cada grupo
+        img = live.progress.decode_images(ev.get("recon"))
+        if img is not None:
+            st.image(w.mosaic_image(img.reshape(len(img), 28, 28), ncols=min(16, len(img)), factor=3), width="content",
+                     caption=f"{ev.get('group') or 'Reconstrução'}: iteração {ev.get('it', '')}")
 
 
 def _live_done(state: dict) -> None:
@@ -1227,14 +909,9 @@ def _live_done(state: dict) -> None:
         return
     att = done.get("attack") or {}
     parts = [f"acurácia final {done['accuracy']:.4f}", f"{done['wall_time_s']:.1f} s"]
-    for key, label, fmt in (("P_rank", "posto de P", "{}"), ("mean_rel_l2_post", "erro médio do isolamento", "{:.2e}"),
-                            ("gain_analytic_ssim", "ganho SSIM analítico", "{:+.3f}"),
-                            ("gain_matching_ssim", "ganho SSIM casamento", "{:+.3f}"),
-                            ("imprint_recovered_frac", "recuperadas pelo imprint", "{:.0%}"),
-                            ("gain_ssim_loss", "ganho SSIM loss-based", "{:+.4f}"),
-                            ("gain_mia_auc", "ganho AUC pertencimento", "{:+.3f}")):
-        if att.get(key) is not None:
-            parts.append(f"{label} {fmt.format(att[key])}")
+    comp = svc.component("attack", (state.get("setup") or {}).get("attack"))
+    if comp is not None and comp.summarize is not None and att:
+        parts.append(comp.summarize(att))
     st.success("Concluída: " + "; ".join(parts) + f". Registro completo em `{Path(done['run_dir']).name}` "
                "(e a mais recente na aba Resultados).")
 
@@ -1296,219 +973,39 @@ with tab_live:
 
 
 # --------------------------------------------------------------------------- resultados
-def _isolation_lab(run: dict) -> None:
-    evo = _derived(run, "evo")
-    plong = _derived(run, "part")
-    if evo.empty or plong.empty:
-        return
-    st.markdown("#### Laboratório do isolamento")
-    srv = run["config"].get("server") or {}
-    freeze = int(srv.get("freeze_after_round") or 0)
-    fixed = bool(srv.get("keep_global_fixed") or freeze)
-    final_err = evo["erro_alvo"].dropna().iloc[-1] if evo["erro_alvo"].notna().any() else None
-    if final_err is not None and final_err < 1e-6:
-        st.caption("A cada rodada acumulada o servidor resolve G_hat = pinv(P) A. Quando P atinge posto "
-                   "completo o erro despenca para a precisão de máquina: o servidor tem o delta do alvo.")
-    else:
-        why = ("o modelo global mudou entre as rodadas (sem congelamento), então o delta de cada cliente "
-               "mudou e a condição 1 não valeu" if not fixed else
-               "o posto de P ou a repetição exata do treino local não foram suficientes")
-        st.caption(f"A cada rodada acumulada o servidor resolve G_hat = pinv(P) A. Aqui o erro não chegou à "
-                   f"precisão de máquina (final {final_err:.2g}): {why}." if final_err is not None else
-                   "A cada rodada acumulada o servidor resolve G_hat = pinv(P) A.")
-    l1, l2, l3 = st.columns([2, 2, 3])
-    heat = alt.Chart(plong[plong["rodada"] >= freeze]).mark_rect().encode(
-        x=alt.X("cliente:O", title="cliente"), y=alt.Y("rodada:O", title="rodada"),
-        color=alt.Color("peso:Q", scale=alt.Scale(scheme="blues"), title="p_ri"),
-        tooltip=["rodada", "cliente", alt.Tooltip("peso:Q", format=".3f")],
-    ).properties(height=300, title="Matriz de participação P" + (" (pós-congelamento)" if freeze else ""))
-    l1.altair_chart(heat, width="stretch")
-    n = int(evo["posto"].max())
-    l2.altair_chart(_line(evo, "rodadas", "posto", "Posto de P", "rodadas acumuladas", "posto",
-                          hline=n, fmt="d", height=300), width="stretch")
-    evo_long = evo.melt(id_vars=["rodadas", "posto"], value_vars=["erro_alvo", "erro_medio"],
-                        var_name="série", value_name="erro")
-    evo_long["erro"] = evo_long["erro"].clip(lower=1e-17)
-    evo_long["série"] = evo_long["série"].map({"erro_alvo": "cliente-alvo", "erro_medio": "média dos clientes"})
-    # a média vai por baixo e tracejada: quando as duas coincidem, o alvo continua visível
-    err = alt.Chart(evo_long.dropna()).mark_line(point=True, strokeWidth=2).encode(
-        x=alt.X("rodadas:Q", title="rodadas acumuladas"),
-        y=alt.Y("erro:Q", scale=alt.Scale(type="log"), title="erro (log)"),
-        color=alt.Color("série:N", title=None, scale=alt.Scale(domain=["cliente-alvo", "média dos clientes"],
-                                                                range=SERIES[:2]),
-                        legend=alt.Legend(title=None)),
-        strokeDash=alt.StrokeDash("série:N", scale=alt.Scale(domain=["cliente-alvo", "média dos clientes"],
-                                                              range=[[1, 0], [5, 4]]), legend=None),
-        order=alt.Order("série:N", sort="descending"),
-        tooltip=["rodadas", "posto", alt.Tooltip("erro:Q", format=".2e"), "série"],
-    )
-    l3.altair_chart(err.properties(height=300, title="Erro relativo L2 da recuperação"), width="stretch")
+def _generic_attack_section(att: dict, artifacts: dict) -> None:
+    """Resultados de um ataque sem painel próprio (por exemplo, uma extensão de plugins/).
 
-
-def _xray(run: dict) -> None:
-    model_cfg = run["config"].get("model") or {}
-    delta = _derived(run, "delta")
-    if delta is None:
-        return
-    name = model_cfg.get("name", "mlp")
-    if name == "cnn":
-        with st.expander("Raio X da atualização do cliente-alvo (filtros da primeira convolução)"):
-            chans = (model_cfg.get("channels") or [8, 16])[0]
-            ksz = int(model_cfg.get("kernel_size", 5))
-            filt = viz.conv_filters(delta, int(chans), ksz)
-            st.caption("Cada quadro é o delta de um filtro k x k da primeira convolução. Diferente da camada "
-                       "densa, o filtro é compartilhado por todas as posições da imagem: o delta soma recortes "
-                       "de todo lugar, e não há uma linha que seja a própria imagem.")
-            st.image(_mosaic_image(filt, ncols=8, factor=12, signed=True), width="content")
-        return
-    hidden = (model_cfg.get("hidden_dims") or [None])[0]
-    if not hidden:
-        return
-    with st.expander("Raio X da atualização do cliente-alvo (primeira camada)", expanded=False):
-        if name == "lora_mlp":
-            rank = int(model_cfg.get("rank", 4))
-            st.caption("Cada quadro é uma linha de dA do adaptador LoRA da primeira camada (28x28). O "
-                       "gradiente de A é B^T (dL/dz) x^T: cada linha é um múltiplo da entrada. Com posto r há "
-                       "só r linhas, que misturam as amostras do cliente.")
-            rows = np.asarray(delta[: rank * 784]).reshape(rank, 784)
-        else:
-            st.caption("Cada quadro é uma linha de W1 do delta enviado (28x28), em azul (negativo) e "
-                       "vermelho (positivo). Para uma única amostra, cada linha é a própria imagem "
-                       "multiplicada por um escalar: dW_j = (dL/db_j) x. É isso que o ataque analítico explora.")
-            w, b = viz.first_layer_rows(delta, int(hidden))
-            rows = w[np.argsort(-np.abs(b))[:20]]
-        st.image(viz.upscale(viz.signed_mosaic(rows, ncols=10), 2), width="content")
-
-
-def _gi_section(att: dict, artifacts: dict) -> None:
-    st.subheader("Inversão de gradientes")
-    fixed = {True: "sim", False: "não", None: "n/d (uma rodada observada)"}.get(att.get("global_fixed"))
-    labels = att.get("labels_effective", att.get("labels_assumption"))
-    st.caption(f"Regime: {att.get('regime')} | rótulos: {labels} | "
-               f"n_i = {att.get('num_samples')} | passos simulados: {att.get('local_steps')} "
-               f"(exato: {att.get('simulation_exact')}) | modelo fixo: {fixed}")
-    m = st.columns(5)
-    pre = viz.gi_panels(artifacts)
-    per_sample = dg.per_sample_quality(pre["cand_ssim"], pre["cand_truth"])
-    if att.get("model_manipulated"):
-        st.caption("Modelo adulterado: os números do analítico abaixo são calculados sobre o delta do modelo "
-                   "fabricado (linhas iguais na primeira camada), não representam o servidor passivo. O "
-                   "resultado do ataque está no bloco do imprint; a referência passiva é o mesmo cenário sem "
-                   "adulterar (preset vitrine_gi_imprint_passivo).")
-    if "analytic_ssim" in att:
-        a_ssim = att["analytic_ssim"]
-        n_i = att.get("num_samples")
-        rec = att.get("analytic_recovered_frac", 0) or 0
-        m[0].metric("Analítico: amostras recuperadas" + (" (delta adulterado)" if att.get("model_manipulated") else ""),
-                    f"{round(rec * n_i)} de {n_i}" if n_i else f"{100 * rec:.0f}%",
-                    help="amostras reais do alvo com algum candidato de SSIM >= 0,5")
-        if per_sample:
-            m[1].metric("Analítico: SSIM por amostra", f"{per_sample[0]:.3f}",
-                        help="média, sobre as amostras reais, do SSIM do melhor candidato de cada uma: é a "
-                             "qualidade que se vê na galeria abaixo")
-        m[2].metric("Analítico: SSIM médio dos candidatos",
-                    "n/a" if a_ssim is None or not np.isfinite(a_ssim) else f"{a_ssim:.3f}",
-                    f"{att.get('gain_analytic_ssim', float('nan')):+.3f} vs controle",
-                    help="média sobre todos os candidatos dW_j/db_j, incluindo os que misturam várias "
-                         "amostras (neurônio ativo para mais de uma); é a métrica das suítes")
-    if "matching_ssim" in att:
-        m[3].metric("Casamento: SSIM médio", f"{att['matching_ssim']:.3f}",
-                    f"{att.get('gain_matching_ssim', float('nan')):+.3f} vs controle")
-        m[4].metric("Casamento: recuperadas", f"{100 * att.get('matching_recovered_frac', 0):.0f}%")
-    if "blank_ssim" in att:
-        st.caption(f"Referência: uma imagem toda preta tem SSIM {att['blank_ssim']:.3f} contra as amostras "
-                   "do alvo (o fundo do MNIST é preto). Reconstrução abaixo disso não mostra nada.")
-    if "mia_auc" in att:
-        p = st.columns(5)
-        p[0].metric("Pertencimento: AUC", f"{att['mia_auc']:.3f}",
-                    f"{att.get('gain_mia_auc', float('nan')):+.3f} vs controle",
-                    help="probabilidade de uma amostra de treino do alvo ter queda de perda maior que "
-                         "uma amostra que ele não viu (0,5 = acaso)")
-        p[1].metric("Pertencimento: vantagem", f"{att.get('mia_advantage', float('nan')):.2f}",
-                    help="maior TPR - FPR sobre todos os limiares")
-        if "mia_auc_control" in att:
-            p[2].metric("AUC do controle (outro cliente)", f"{att['mia_auc_control']:.3f}")
-        _membership_chart(artifacts)
-    if att.get("model_manipulated"):
-        st.markdown(f"**Servidor que adultera o modelo (imprint, Fowl et al. [18])**: nas rodadas congeladas os "
-                    f"clientes receberam uma primeira camada fabricada com {att.get('imprint_bins')} faixas de "
-                    "brilho; o modelo global avaliado não mudou.")
-        q = st.columns(4)
-        n_i = att.get("num_samples")
-        rec = att.get("imprint_recovered_frac") or 0
-        q[0].metric("Imprint: amostras recuperadas", f"{round(rec * n_i)} de {n_i}" if n_i else f"{100 * rec:.0f}%")
-        ips = dg.per_sample_quality(pre["imp_ssim"], pre["imp_truth"])
-        if ips:
-            q[1].metric("Imprint: SSIM por amostra", f"{ips[0]:.3f}")
-        if att.get("gain_imprint_ssim") is not None:
-            q[2].metric("Imprint: ganho sobre o controle", f"{att['gain_imprint_ssim']:+.3f}")
-        if att.get("analytic_recovered_frac") is not None and n_i:
-            q[3].metric("Analítico sobre o delta adulterado", f"{round(att['analytic_recovered_frac'] * n_i)} de {n_i}",
-                        help="não é o servidor passivo: no modelo adulterado as linhas da primeira camada são "
-                             "iguais e cada razão dW_j / db_j mistura todas as amostras acima de um limiar. A "
-                             "referência passiva é o mesmo cenário sem adulterar (vitrine_gi_imprint_passivo)")
-        if pre["imp_cands"] is not None and len(pre["imp_cands"]):
-            picked = viz.best_distinct(pre["imp_ssim"], pre["imp_truth"], k=32, spread=True)
-            ncols = min(len(picked), 16)
-            # pares de linhas intercalados: real em cima, reconstrução logo abaixo, de 16 em 16
-            bands = []
-            for i in range(0, len(picked), ncols):
-                chunk = picked[i:i + ncols]
-                blank = np.ones((ncols - len(chunk), 784))  # completa a última fatia (mesma largura)
-                bands += [viz.mosaic(np.vstack([pre["imp_truth"][chunk].reshape(len(chunk), -1), blank]), ncols),
-                          viz.mosaic(np.vstack([pre["imp_cands"][chunk].reshape(len(chunk), -1), blank]), ncols)]
-            st.image(viz.upscale(np.concatenate(bands), 2), width="content",
-                     caption="Pares de linhas: amostra real (cima) e reconstrução pela faixa de brilho (baixo). "
-                             "Amostras escolhidas a intervalos regulares do melhor SSIM para o pior.")
-    if att.get("recovery_rel_l2_post") is not None:
-        st.caption(f"Isolamento: posto(P) = {att.get('P_rank')}, erro relativo do delta isolado = "
-                   f"{att['recovery_rel_l2_post']:.2e}")
-    panels = viz.gi_panels(artifacts)
-    ctrl = viz.gi_panels(artifacts, prefix="gi_control__")
-    if panels["recon"] is not None:
-        st.markdown("**Casamento de atualização**: amostras reais (linha de cima) e reconstruções pareadas "
-                    "pelo algoritmo húngaro (linha de baixo).")
-        n = len(panels["recon"])
-        ncols = min(n, 16)
-        both = np.concatenate([viz.mosaic(panels["recon_truth"], ncols), viz.mosaic(panels["recon"], ncols)], axis=0)
-        st.image(viz.upscale(both, 3), width="content")
-        if panels["pair_ssim"] is not None:
-            df = pd.DataFrame({"par": np.arange(n), "SSIM": panels["pair_ssim"]})
-            df["situação"] = np.where(df["SSIM"] >= att.get("success_ssim", 0.5), "recuperada", "não recuperada")
-            st.altair_chart(alt.Chart(df).mark_bar(cornerRadiusEnd=4).encode(
-                x=alt.X("par:O", title="par"), y=alt.Y("SSIM:Q", scale=alt.Scale(domain=[-0.2, 1])),
-                color=alt.Color("situação:N", scale=alt.Scale(domain=["recuperada", "não recuperada"],
-                                                               range=[SERIES[1], NEUTRAL]),
-                                legend=alt.Legend(title=None)),
-                tooltip=["par", alt.Tooltip("SSIM:Q", format=".3f"), "situação"]).properties(height=170),
-                width="stretch")
-        traj = panels["trajectory"]
-        if traj is not None and len(traj):
-            step = st.select_slider("Trajetória da otimização (instantâneo)", options=list(range(len(traj))),
-                                    value=len(traj) - 1, key="gi_traj")
-            st.image(viz.upscale(viz.mosaic(traj[step], 8), 3), width="content",
-                     caption="reconstrução no instantâneo escolhido (primeiras amostras)")
-        if panels["loss_history"] is not None and len(panels["loss_history"]):
-            lh = pd.DataFrame(panels["loss_history"], columns=["iteração", "perda"])
-            st.altair_chart(_line(lh, "iteração", "perda", "Perda de casamento (1 - cosseno por camada)",
-                                  "iteração", "perda (log)", log=True, height=170), width="stretch")
-    if panels["cands"] is not None and len(panels["cands"]):
-        picked = viz.best_distinct(panels["cand_ssim"], panels["cand_truth"], k=16)
-        st.markdown(f"**Analítico (primeira camada)**: {len(panels['cands'])} candidatos x = dW_j / db_j; "
-                    f"abaixo, o melhor candidato para cada amostra real distinta (cima: amostra real; baixo: "
-                    f"candidato; ordenados por SSIM).")
-        ncols = min(len(picked), 16)
-        both = np.concatenate([viz.mosaic(panels["cand_truth"][picked], ncols),
-                               viz.mosaic(panels["cands"][picked], ncols)])
-        st.image(viz.upscale(both, 3), width="content")
-        st.caption("SSIM: " + "  ".join(f"{s:.2f}" for s in panels["cand_ssim"][picked]))
-    if ctrl["recon"] is not None:
-        with st.expander("Controle: o mesmo ataque sobre o delta de outro cliente"):
-            st.caption("Se o controle se parecer tanto quanto o ataque com as amostras do alvo, a semelhança "
-                       "vem do conjunto de dados, não do vazamento do cliente.")
-            ncols = min(len(ctrl["recon"]), 16)
-            both = np.concatenate([viz.mosaic(ctrl["recon_truth"], ncols), viz.mosaic(ctrl["recon"], ncols)])
-            st.image(viz.upscale(both, 3), width="content")
+    Mostra as métricas escalares, os pares ataque x controle (chaves *_control) e os artefatos:
+    vetores do tamanho de imagens viram mosaicos; os demais, tabelas.
+    """
+    comp = svc.component("attack", att.get("attack"))
+    st.subheader(comp.label if comp is not None else f"Ataque {att.get('attack')}")
+    if comp is not None:
+        st.caption(comp.description + ("" if comp.is_core else f" Origem: {comp.origin}."))
+    if att.get("error"):
+        st.error(att["error"])
+    scalars = {k: v for k, v in att.items() if isinstance(v, (int, float)) and not isinstance(v, bool)}
+    pairs = [(k, k + "_control") for k in scalars if k + "_control" in scalars]
+    if pairs:
+        cols = st.columns(min(4, len(pairs)))
+        for i, (k, kc) in enumerate(pairs):
+            cols[i % len(cols)].metric(k, f"{scalars[k]:.4g}", f"controle {scalars[kc]:.4g}", delta_color="off")
+    table = pd.DataFrame([{"métrica": k, "valor": v} for k, v in scalars.items()])
+    if not table.empty:
+        st.dataframe(table, width="stretch", hide_index=True)
+    for key, arr in (artifacts or {}).items():
+        a = np.asarray(arr)
+        if a.dtype.kind == "f" and a.ndim in (1, 2) and a.shape[-1] == 784:
+            st.markdown(f"**{key}**")
+            st.image(w.mosaic_image(a.reshape(-1, 784)[:64]), clamp=True)
+        elif a.ndim == 1 and a.size <= 100:
+            st.markdown(f"**{key}**")
+            st.dataframe(pd.DataFrame({"índice": np.arange(a.size), "valor": a}), hide_index=True)
+    other = {k: v for k, v in att.items() if k not in scalars}
+    if other:
+        with st.expander("Demais campos do resultado"):
+            st.json(other)
 
 
 def _render_results() -> None:
@@ -1524,7 +1021,7 @@ def _render_results() -> None:
             st.session_state["res_run"] = last
         _default_choice("res_run", options, options[0])
         chosen = st.selectbox("Execução", options, key="res_run")
-        run = _run(chosen)
+        run = w.load_run(chosen)
         summ = run["summary"]
         m1, m2, m3, m4, m5 = st.columns(5)
         m1.metric("Acurácia final", f"{summ['final']['accuracy']:.4f}")
@@ -1535,21 +1032,18 @@ def _render_results() -> None:
         st.caption(svc.config_summary(run["config"]))
         att = run["attack"]
         facts = dg.facts_from_config(run["config"])
-        per_sample = None
-        if att.get("attack") == "gradient_inversion" and run["artifacts"]:
-            pan = viz.gi_panels(run["artifacts"])
-            per_sample = dg.per_sample_quality(pan["cand_ssim"], pan["cand_truth"])
-        _diagnosis(dg.diagnose(facts, run["rounds"], att, per_sample))
+        _diagnosis(dg.diagnose(facts, run["rounds"], att, run["artifacts"]))
+        w.compare_panel(w.comparisons_of(run), chosen)
 
         if not run["rounds"].empty:
             r = run["rounds"]
             st.subheader("Utilidade por rodada")
             u1, u2 = st.columns(2)
             freeze = (run["config"].get("server") or {}).get("freeze_after_round")
-            u1.altair_chart(_acc_chart(r, "round", "test_accuracy", "Acurácia no teste", facts["num_classes"],
+            u1.altair_chart(w.acc_chart(r, "round", "test_accuracy", "Acurácia no teste", facts["num_classes"],
                                        vline=freeze), width="stretch")
             if "test_loss" in r:
-                lchart, lnote = _loss_chart(r, "round", "test_loss", "Perda no teste (entropia cruzada)",
+                lchart, lnote = w.loss_chart(r, "round", "test_loss", "Perda no teste (entropia cruzada)",
                                             facts["num_classes"], vline=freeze)
                 u2.altair_chart(lchart, width="stretch")
                 if lnote:
@@ -1557,58 +1051,11 @@ def _render_results() -> None:
             if "process_rss_mb" in r:
                 st.caption(f"Memória do processo: pico {r['process_rss_mb'].max():.0f} MB")
 
-        if att.get("attack") == "contribution_isolation":
-            st.subheader("Isolamento de contribuições")
-            a1, a2, a3 = st.columns(3)
-            a1.metric("Posto de P", f"{att['P_rank']} / {att['num_clients_observed']}")
-            a2.metric("Número de condição", f"{att['P_condition']:.2f}")
-            a3.metric("Erro relativo L2 médio", f"{att.get('mean_rel_l2_post', float('nan')):.2e}")
-            table = svc.isolation_table(att)
-            if not table.empty:
-                st.altair_chart(_bars(table.assign(erro=table["rel_l2_post"].clip(lower=1e-17)), "cliente", "erro",
-                                      "Erro relativo L2 do delta isolado, por cliente", "erro (log)", log=True,
-                                      fmt=".2e"), width="stretch")
-                st.dataframe(table, width="stretch", hide_index=True, column_config=_sci_columns(table))
-            st.caption("Condições: modelo global fixo, treino local determinístico, posto completo de P. "
-                       "Erro perto de 1e-14 é a precisão de máquina: recuperação exata.")
-            _isolation_lab(run)
-            _xray(run)
-        elif att.get("attack") == "model_inversion":
-            st.subheader("Inversão de modelo (ataque do artigo SBSeg 2025)")
-            st.caption(f"Regime: {att.get('regime')} | modelo global fixo: {att.get('global_fixed')}")
-            mi = st.columns(4)
-            for col, (key, label) in zip(mi, [("mean_ssim_loss", "SSIM loss-based (alvo)"),
-                                              ("mean_ssim_loss_control", "SSIM loss-based (controle)"),
-                                              ("mean_ssim_blank", "SSIM da imagem em branco"),
-                                              ("mean_ssim_naive", "SSIM naive (alvo)")]):
-                if att.get(key) is not None:
-                    col.metric(label, f"{att[key]:.3f}")
-            if "mean_ssim_blank" in att:
-                st.caption(f"Ganho sobre o controle {att.get('gain_ssim_loss', float('nan')):+.4f}. O controle "
-                           "inverte o modelo global que o cliente recebeu, sem a atualização local dele; "
-                           "ganho perto de zero indica que a imagem reflete a classe aprendida pelo modelo, "
-                           "não a atualização do cliente. A imagem em "
-                           "branco mostra quanto do SSIM vem só do fundo preto.")
-            classes = sorted(int(c) for c in att.get("per_class", {}))
-            if classes and run["artifacts"]:
-                mrows = _model_inversion_rows(att, run["artifacts"], classes,
-                                              ("real", "loss", "loss_control", "naive", "naive_control"))
-                st.caption(f"Cada coluna é uma classe ({', '.join(map(str, classes))})."
-                           + ("" if any(r[0].startswith("Inversão do modelo global") for r in mrows)
-                              or not att.get("mean_ssim_loss_control")
-                              else " Execução anterior a 2026-11-22: as imagens do controle não eram gravadas."))
-                _labeled_rows(mrows)
-            st.dataframe(svc.inversion_table(att), width="stretch", hide_index=True,
-                         column_config=_sci_columns(svc.inversion_table(att)))
-            if att.get("regime") == "aggregate":
-                _isolation_lab(run)
-        elif att.get("attack") == "gradient_inversion":
-            _gi_section(att, run["artifacts"])
-            if att.get("regime") == "aggregate":
-                _isolation_lab(run)
-            _xray(run)
+        mod = catalog.interface_of(svc.component("attack", att.get("attack")))
+        if hasattr(mod, "render_results"):
+            mod.render_results(run)
         elif att:
-            st.json(att)
+            _generic_attack_section(att, run["artifacts"])
 
         with st.expander("Configuração e ambiente"):
             st.code(yaml.safe_dump(run["config"], sort_keys=False, allow_unicode=True), language="yaml")
@@ -1657,7 +1104,7 @@ def _render_suites() -> None:
             y=alt.Y("condition:N", sort=order, title="", axis=alt.Axis(labelLimit=320)),
             x=alt.X(f"{metric}:Q", scale=scale),
             color=alt.Color("referência:N", scale=alt.Scale(domain=["referência", "condição"],
-                                                             range=[SERIES[1], SERIES[0]]),
+                                                             range=[w.SERIES[1], w.SERIES[0]]),
                             legend=alt.Legend(title=None)))
         pts = alt.Chart(df).mark_circle(size=22, opacity=0.6, color="#2c3e50").encode(
             y=alt.Y("condition:N", sort=order), x=alt.X(f"{metric}:Q", scale=scale),
@@ -1675,7 +1122,7 @@ def _render_suites() -> None:
             text = alt.Chart(grid).mark_text(fontSize=11).encode(
                 x="n:O", y=alt.Y("h:O", sort="descending"), text=alt.Text(f"{metric}:Q", format=".2f"))
             st.altair_chart((heat + text).properties(height=220), width="stretch")
-            st.caption("O modelo e o tamanho do artigo SBSeg 2025 correspondem a h = 10, n = 50.")
+            st.caption("O modelo e o tamanho usados em [12] correspondem a h = 10, n = 50.")
         curves = viz.dp_curves(rows, metric)
         if not curves.empty:
             st.markdown("#### Ruído de DP x forma de observação")
@@ -1690,7 +1137,8 @@ def _render_suites() -> None:
         with st.expander("Resumo por condição (mediana, média, desvio, quartis)"):
             st.dataframe(data["summary"], width="stretch")
         if not data["stats"].empty:
-            with st.expander(f"Mann-Whitney contra a referência ({ref})"):
+            with st.expander(f"Comparação com a referência ({ref}): Wilcoxon pareado por semente, Holm; "
+                             "Mann-Whitney nas colunas mw_*"):
                 st.dataframe(data["stats"], width="stretch")
 
     sweep, sweep_stats = svc.load_sweep()
@@ -1720,14 +1168,14 @@ def _render_compare() -> None:
                                 help="vazio: a tabela mostra todas; escolhidas: tabela e curvas só delas")
         table = runs[runs["run"].isin(picked)] if picked else runs
         table = table.dropna(axis=1, how="all")  # colunas de ataques que nenhuma execução usou
-        st.dataframe(table, width="stretch", hide_index=True, column_config=_sci_columns(table))
-        st.caption("mean_rel_l2: erro relativo do delta isolado (isolamento ou regime agregado). "
-                   "*_recovered_frac: fração das amostras do alvo com reconstrução de SSIM >= 0,5. "
-                   "mia_auc: pertencimento (0,5 = acaso), comparar com mia_auc_control.")
+        st.dataframe(table, width="stretch", hide_index=True, column_config=w.sci_columns(table))
+        st.caption("Cada ataque declara as métricas que aparecem aqui (highlights, no registro). *_control é o "
+                   "mesmo ataque sem o sinal do cliente-alvo: compare sempre com ele. SSIM vai de 0 a 1; AUC de "
+                   "0,5 é o acaso.")
         if picked:
             curves = []
             for name in picked:
-                rr = _run(name)["rounds"]
+                rr = w.load_run(name)["rounds"]
                 if not rr.empty and "test_accuracy" in rr:
                     curves.append(rr[["round", "test_accuracy"]].assign(**{"execução": name}))
             if curves:

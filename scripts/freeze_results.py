@@ -2,12 +2,12 @@
 
 Copia, de cada suíte concluída, só os arquivos leves (rows.csv, summary.csv, stats.csv,
 gains.csv) para resultados_suites/<suite>/ e grava resultados_suites/MANIFEST.sha256 com o hash
-de cada arquivo. A interface usa essa cópia quando não houver TCC_SUITES_DIR, D:/tcc_results nem
+de cada arquivo. A interface usa essa cópia quando não houver TCC_SUITES_DIR nem
 results/suites: um clone novo do repositório já mostra a página inicial e a aba de suítes.
 
 Uso:
-    python scripts/freeze_results.py                         # de results/suites (ou D:/tcc_results)
-    python scripts/freeze_results.py --src D:/tcc_results
+    python scripts/freeze_results.py                         # de results/suites
+    python scripts/freeze_results.py --src <pasta das suítes>
     python scripts/freeze_results.py --check                 # confere os hashes da cópia
     python scripts/freeze_results.py --vitrine               # cópia leve das execuções vitrine_* (resultados_vitrine/)
 """
@@ -33,13 +33,15 @@ def sha256(path: Path) -> str:
 
 
 def default_src() -> Path:
-    for p in (Path("D:/tcc_results"), ROOT / "results" / "suites"):
-        if p.exists():
-            return p
+    p = ROOT / "results" / "suites"
+    if p.exists():
+        return p
     raise SystemExit("nenhuma pasta de suítes encontrada; use --src")
 
 
 def freeze(src: Path, dest: Path = DEST) -> list[str]:
+    if src.resolve() == dest.resolve():
+        raise SystemExit("--src é a própria pasta congelada; congele a partir das pastas das suítes")
     copied = []
     for suite in sorted(p for p in src.iterdir() if p.is_dir() and not p.name.startswith("_")):
         if not (suite / "rows.csv").exists():
@@ -51,7 +53,7 @@ def freeze(src: Path, dest: Path = DEST) -> list[str]:
                 copied.append(f"{suite.name}/{name}")
     lines = [f"{sha256(dest / rel)}  {rel}" for rel in sorted(
         p.relative_to(dest).as_posix() for p in dest.rglob("*.csv"))]
-    (dest / "MANIFEST.sha256").write_text("\n".join(lines) + "\n", encoding="utf-8")
+    (dest / "MANIFEST.sha256").write_text("\n".join(lines) + "\n", encoding="utf-8", newline="\n")
     return copied
 
 
@@ -80,17 +82,19 @@ def freeze_vitrine(results: Path = ROOT / "results", dest: Path = VITRINE_DEST) 
     """Cópia leve da execução mais recente de cada cenário vitrine_* (results/ fica fora do git).
 
     Copia só o que a vitrine e a aba Resultados leem; no lugar de observations.npz e
-    ground_truth.npz (dezenas de MB), grava a curva do isolamento e a matriz P já calculadas."""
+    ground_truth.npz (dezenas de MB), grava as tabelas que cada ataque calcula deles (light_tables)."""
     import sys
 
     sys.path.insert(0, str(ROOT))
+    from experiments import catalog
     from ui import services as svc
-    from ui import viz
 
     latest: dict[str, Path] = {}
     for run in sorted(results.glob("*__vitrine_*__seed*")):
         if (run / "summary.json").exists():
             latest[run.name.split("__")[1]] = run  # ordem crescente: fica a mais recente
+    if not latest:
+        raise SystemExit(f"nenhuma execução vitrine_* em {results}; a cópia congelada foi mantida")
     if dest.exists():
         shutil.rmtree(dest)
     copied = []
@@ -102,15 +106,14 @@ def freeze_vitrine(results: Path = ROOT / "results", dest: Path = VITRINE_DEST) 
                 shutil.copy2(run / f, out / f)
         _relative_paths(out)  # sem caminhos absolutos da máquina (nome de usuário) no repositório
         loaded = svc.load_run(run)
-        evo, part = viz.isolation_evolution(loaded), viz.participation_long(loaded)
-        if not evo.empty:
-            evo.to_csv(out / "isolation_evolution.csv", index=False)
-        if not part.empty:
-            part.to_csv(out / "participation.csv", index=False)
+        for tables in catalog.analysis_hooks("light_tables"):
+            for fname, df in tables(loaded).items():
+                if not df.empty:
+                    df.to_csv(out / fname, index=False)
         copied.append(run.name)
     lines = [f"{sha256(dest / rel)}  {rel}" for rel in sorted(
         p.relative_to(dest).as_posix() for p in dest.rglob("*") if p.is_file() and p.name != "MANIFEST.sha256")]
-    (dest / "MANIFEST.sha256").write_text("\n".join(lines) + "\n", encoding="utf-8")
+    (dest / "MANIFEST.sha256").write_text("\n".join(lines) + "\n", encoding="utf-8", newline="\n")
     return copied
 
 
@@ -131,7 +134,8 @@ def main(argv=None) -> int:
                     help="copia as execuções vitrine_* de results/ para resultados_vitrine/")
     args = ap.parse_args(argv)
     if args.check:
-        bad = check() + [f"vitrine: {b}" for b in (check(VITRINE_DEST) if VITRINE_DEST.exists() else [])]
+        bad = check() + ([f"vitrine: {b}" for b in check(VITRINE_DEST)] if VITRINE_DEST.exists()
+                         else ["vitrine: pasta resultados_vitrine ausente"])
         print("ok" if not bad else "divergentes: " + ", ".join(bad))
         return 1 if bad else 0
     if args.vitrine:

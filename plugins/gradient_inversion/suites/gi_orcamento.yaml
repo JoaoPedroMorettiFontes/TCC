@@ -1,0 +1,55 @@
+# Orçamento do casamento de atualização. As suítes usam 500 iterações de Adam e um início;
+# Geiping et al. [5] usam 4800 iterações (até 24000). Pergunta: os resultados negativos e
+# parciais do casamento se mantêm com o orçamento de [5]? Cada regime tem o par _b500 (padrão
+# da plataforma) e _b4800x4 (4800 iterações, 4 inícios independentes; fica o de menor perda de
+# casamento, critério que o servidor calcula sem a verdade; o número de inícios é escolha da
+# plataforma). ind_frozen_geiping acrescenta as outras escolhas de [5] que diferem da
+# plataforma: gradiente com sinal e variação total 1e-2. Mesmas sementes nos pares: a
+# comparação é pareada.
+name: gi_orcamento
+base: plugins/gradient_inversion/configs/gradient_inversion.yaml
+seeds: 10
+reference: ind_frozen_b500
+metrics: [matching_ssim, matching_recovered_frac, gain_matching_ssim, gain_matching_recovered_frac,
+          matching_delta_cosine, matching_psnr, blank_ssim]
+conditions:
+  - name: ind_frozen_b500
+    set: {}
+  - name: ind_frozen_b4800x4
+    set: {attack.matching_params.iterations: 4800, attack.matching_params.restarts: 4}
+  - name: ind_frozen_geiping
+    set: {attack.matching_params.iterations: 4800, attack.matching_params.restarts: 4,
+          attack.matching_params.signed: true, attack.matching_params.tv: 0.01}
+  - name: agg_batch_partition_b500
+    set:
+      server: {observation: aggregate, freeze_after_round: 30, active_composition: false}
+      defense: {name: secure_agg}
+      participation: {mode: batch_partition, group_size: 2, groups_per_round: 1}
+      training.rounds: 42
+  - name: agg_batch_partition_b4800x4
+    set:
+      server: {observation: aggregate, freeze_after_round: 30, active_composition: false}
+      defense: {name: secure_agg}
+      participation: {mode: batch_partition, group_size: 2, groups_per_round: 1}
+      training.rounds: 42
+      attack.matching_params.iterations: 4800
+      attack.matching_params.restarts: 4
+  - name: agg_pairs_dp0.002_b500
+    set:
+      server: {observation: aggregate, freeze_after_round: 30, active_composition: true}
+      defense: {name: dp_local, dp: {noise_scale: 0.002, convention: absolute}}
+      participation: {mode: pairs}
+      training.rounds: 40
+  - name: agg_pairs_dp0.002_b4800x4
+    set:
+      server: {observation: aggregate, freeze_after_round: 30, active_composition: true}
+      defense: {name: dp_local, dp: {noise_scale: 0.002, convention: absolute}}
+      participation: {mode: pairs}
+      training.rounds: 40
+      attack.matching_params.iterations: 4800
+      attack.matching_params.restarts: 4
+  - name: h10_n50_b500
+    set: {model.hidden_dims: [10], data.samples_per_client: 50, data.batch_size: 50}
+  - name: h10_n50_b4800x4
+    set: {model.hidden_dims: [10], data.samples_per_client: 50, data.batch_size: 50,
+          attack.matching_params.iterations: 4800, attack.matching_params.restarts: 4}

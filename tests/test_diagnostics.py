@@ -20,7 +20,7 @@ def _titles(found):
 
 
 def test_facts_steps_and_divergence_risk():
-    cfg = svc.load_preset("controlled_isolation_random")
+    cfg = svc.load_preset("controlled_baseline")
     cfg = svc.apply_form(cfg, {"batch_size": 1, "lr": 0.25, "local_epochs": 10, "samples_per_client": 50})
     f = dg.facts_from_config(cfg)
     assert dg.steps_per_round(f) == 500
@@ -33,7 +33,7 @@ def test_facts_steps_and_divergence_risk():
 
 
 def test_network_did_not_learn_is_flagged_with_the_cause():
-    f = dg.facts_from_config(svc.apply_form(svc.load_preset("controlled_isolation_random"),
+    f = dg.facts_from_config(svc.apply_form(svc.load_preset("controlled_baseline"),
                                             {"keep_global_fixed": False, "batch_size": 1, "lr": 0.25}))
     n = 100
     rng = np.random.default_rng(0)
@@ -46,7 +46,7 @@ def test_network_did_not_learn_is_flagged_with_the_cause():
 
 
 def test_fixed_model_nan_loss_and_healthy_training():
-    base = svc.load_preset("controlled_isolation_random")  # keep_global_fixed: true
+    base = svc.apply_form(svc.load_preset("controlled_baseline"), {"keep_global_fixed": True})
     f = dg.facts_from_config(base)
     found = dg.training_findings(f, _rounds([0.11] * 12, [2.31] * 12))
     assert found[0].level == "info" and "fixo" in found[0].title
@@ -57,35 +57,13 @@ def test_fixed_model_nan_loss_and_healthy_training():
     assert ok[0].level == "ok" and ok[0].title == "A rede aprendeu"
 
 
-def test_isolation_condition_and_outcome():
-    agg = svc.apply_form(svc.load_preset("controlled_isolation_random"),
-                         {"keep_global_fixed": False, "attack": "model_inversion", "observation": "aggregate"})
-    f = dg.facts_from_config(agg)
-    found = dg.condition_findings(f, {"attack": "model_inversion", "regime": "aggregate",
-                                      "recovery_rel_l2_post": 0.69})
-    assert found[0].level == "erro" and found[0].title.startswith("Condição 1")
-    assert "0.69" in found[0].text
-    frozen = dg.facts_from_config(svc.apply_form(agg, {"freeze_after_round": 30}))
-    ok = dg.condition_findings(frozen, {"attack": "contribution_isolation", "mean_rel_l2_post": 2e-14,
-                                        "P_rank": 5, "num_clients_observed": 5})
-    assert any(x.level == "ok" and x.title == "Isolamento exato" for x in ok)
-    blank = dg.outcome_findings(f, {"attack": "model_inversion", "mean_ssim_loss": 0.3114,
-                                    "mean_ssim_blank": 0.3114, "gain_ssim_loss": 0.0})
-    assert "imagem em branco" in blank[0].title
-    gi = dg.outcome_findings(f, {"attack": "gradient_inversion", "matching_ssim": 0.24, "blank_ssim": 0.247,
-                                 "gain_matching_ssim": 0.01})
-    assert any("não supera a imagem em branco" in t for t in _titles(gi))
-
-
-def test_per_sample_quality_counts_distinct_samples():
-    truth = np.zeros((4, 784))
-    truth[1, 0] = 1.0
-    truth[3, 5] = 1.0
-    # candidatos 0 e 2 apontam para a mesma amostra (zeros); vale o melhor
-    mean, recovered, distinct = dg.per_sample_quality(np.array([0.4, 0.9, 0.95, 0.2]), truth)
-    assert distinct == 3 and recovered == 2
-    assert abs(mean - (0.95 + 0.9 + 0.2) / 3) < 1e-9
-    assert dg.per_sample_quality(np.zeros(0), np.zeros((0, 784))) is None
+def test_blank_reconstruction_is_flagged():
+    att = {"attack": "model_inversion", "regime": "individual", "mean_ssim_loss": 0.3114,
+           "mean_ssim_blank": 0.3114, "gain_ssim_loss": 0.0}
+    f = dg.facts_from_config(svc.load_preset("paper_replication"))
+    found = dg.attack_findings(f, att)
+    assert "imagem em branco" in found[0].title
+    assert any(x.title == dg.GAIN_TITLE and "a imagem reflete o modelo global" in x.text for x in found)
 
 
 def test_signed_encoding_keeps_zero_and_marks_null_views():
@@ -107,11 +85,11 @@ def test_signed_encoding_keeps_zero_and_marks_null_views():
 
 
 def test_queue_status_reads_progress(tmp_path):
-    d = tmp_path / "gi_regimes"
+    d = tmp_path / "replication_check"
     d.mkdir()
     (d / "rows.jsonl").write_text('{"a": 1}\n{"a": 2}\n\n', encoding="utf-8")
-    (tmp_path / "_queue.log").write_text("2026-11-22 14:32:50 início gi_regimes (tentativa 1)\n", encoding="utf-8")
+    (tmp_path / "_queue.log").write_text("2026-11-22 14:32:50 início replication_check (tentativa 1)\n", encoding="utf-8")
     st = viz.queue_status(tmp_path)
-    assert st == [{"suite": "gi_regimes", "feitas": 2, "previstas": viz.suite_expected_runs("gi_regimes")}]
-    assert st[0]["previstas"] == 250
+    assert st == [{"suite": "replication_check", "feitas": 2, "previstas": viz.suite_expected_runs("replication_check")}]
+    assert st[0]["previstas"] == 300
     assert viz.queue_log_tail(tmp_path)[-1].endswith("(tentativa 1)")

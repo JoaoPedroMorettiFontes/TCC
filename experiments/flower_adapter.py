@@ -9,7 +9,15 @@ por rodada, vetores agregados e acurácia final.
 Escopo: defesas de cliente suportadas aqui são "none" e "dp_local". O protótipo
 HE e a agregação segura simulada rodam no núcleo próprio (o primeiro não trafega
 como ndarray; o segundo tem implementação nativa própria no Flower, deixada como
-extensão de comparação).
+extensão de comparação). Configurações que o adapter não reproduz (servidor ativo além
+do modelo fixo, momento do SGD, nova semente por rodada) são recusadas com erro, em vez
+de ignoradas.
+
+O que esta comparação valida: o laço de rodadas, o despacho aos clientes e o transporte
+dos parâmetros do Flower. O treino local (FederatedClient) e a média ponderada são os da
+plataforma; a equivalência da média com a função de agregação do FedAvg do Flower
+(flwr.server.strategy.aggregate.aggregate) é verificada à parte, em
+tests/test_aggregation.py.
 
 Uso:
     python -m experiments.flower_adapter --config experiments/configs/controlled_baseline.yaml --rounds 5
@@ -37,15 +45,15 @@ from flwr.server import ServerConfig
 from flwr.server.strategy import FedAvg
 from flwr.simulation import start_simulation
 
-from attacks.isolation import ContributionIsolationAttack
+from attacks.base import RunContext
 from data.datasets import load_dataset_flat, make_client_tensors
 from data.partitions import build_partition
-from defenses.dp.local_dp import LocalDPDefense
 from evaluation.metrics import evaluate_model
-from experiments.runner import client_batch_size, client_seed, seed_everything
+from experiments import catalog
+from experiments.runner import build_attack, client_batch_size, client_seed, seed_everything
 from federated.client import FederatedClient
 from federated.participant_selection import build_selector
-from federated.state import state_to_vector, vector_to_state
+from federated.state import vector_to_state
 from federated.types import (
     GroundTruth,
     GroundTruthRound,
@@ -101,8 +109,8 @@ class RecordingFedAvg(FedAvg):
     """Strategy que escolhe participantes pela plataforma e registra observações.
 
     Registra exatamente o que o servidor vê em cada rodada: participantes, pesos
-    FedAvg e o agregado (deltas). Pode manter o modelo global fixo (condição de
-    contribuição constante) e alimentar o ataque de isolamento em tempo real.
+    FedAvg, o modelo global enviado e o agregado (deltas). Pode manter o modelo global fixo
+    (condição de contribuição constante) e alimentar o ataque da configuração em tempo real.
     """
 
     def __init__(
@@ -112,6 +120,7 @@ class RecordingFedAvg(FedAvg):
         keep_global_fixed: bool,
         num_clients: int,
         attack=None,
+        state_template=None,
     ):
         super().__init__(
             fraction_fit=1.0,
@@ -124,6 +133,7 @@ class RecordingFedAvg(FedAvg):
         self.selector = selector
         self.keep_global_fixed = keep_global_fixed
         self.attack = attack
+        self.state_template = state_template  # nomes das camadas, para entregar o modelo ao ataque
         self.current_parameters = initial_parameters
         self.observations: list[RoundObservation] = []
         self.truth = GroundTruth()
@@ -170,6 +180,8 @@ class RecordingFedAvg(FedAvg):
             num_samples=num_samples,
             mode="aggregate",
             aggregate_vector=agg_vec,
+            global_state=None if self.state_template is None else _state_from_arrays(
+                parameters_to_ndarrays(self.current_parameters), self.state_template),
         )
         self.observations.append(obs)
         if self.attack is not None:
@@ -180,8 +192,8 @@ class RecordingFedAvg(FedAvg):
         )
         for cid, arrays in deltas.items():
             vec = np.concatenate([a.reshape(-1) for a in arrays])
+            # o cliente Flower envia só o vetor pós-defesa; o pré-defesa não chega ao driver
             gt_round.vectors_post_defense[cid] = vec
-            gt_round.vectors_pre_defense[cid] = vec.copy()
         self.truth.rounds.append(gt_round)
 
         if self.keep_global_fixed:
@@ -212,18 +224,13 @@ def build_client_fn(cfg: dict, seed: int):
         model_fn = make_model_fn(
             mcfg["name"], seed=seed, **{k: v for k, v in mcfg.items() if k != "name"}
         )
-        defense = None
-        dname = (cfg.get("defense") or {}).get("name", "none")
-        if dname == "dp_local":
-            dp = (cfg.get("defense") or {}).get("dp", {})
-            defense = LocalDPDefense(
-                noise_scale=dp.get("noise_scale", 0.0),
-                clip_norm=dp.get("clip_norm"),
-                convention=dp.get("convention", "relative_delta"),
-                seed=seed,
-            )
-        elif dname not in ("none",):
-            raise ValueError(f"defesa '{dname}' não suportada no adapter Flower")
+        # defesas de cliente (transformação do delta) vêm do catálogo (núcleo ou extensões);
+        # agregação segura e cifra mudam o servidor e não são reproduzidas aqui
+        catalog.load_plugins(cfg.get("plugins"))
+        parts = catalog.build_defense(cfg.get("defense"), catalog.BuildContext(seed=seed))
+        if any(p is not None for p in (parts.secure_agg, parts.he_backend, parts.aggregator, parts.server)):
+            raise ValueError("defesa que age no servidor não suportada no adapter Flower")
+        defense = parts.client
         return PlatformNumPyClient(
             cid=cid,
             x=x,
@@ -239,8 +246,38 @@ def build_client_fn(cfg: dict, seed: int):
     return client_fn
 
 
+def unsupported_settings(cfg: dict) -> list[str]:
+    """Chaves da configuração que o adapter Flower não reproduz (lista vazia = suportada)."""
+    problems = []
+    srv = cfg.get("server") or {}
+    for key in ("active_composition", "freeze_after_round", "model_manipulation"):
+        if srv.get(key):
+            problems.append(f"server.{key}")
+    if srv.get("observation") == "partial":
+        problems.append("server.observation=partial")
+    if (cfg.get("attack") or {}).get("attack_round"):
+        problems.append("attack.attack_round")
+    tcfg = cfg.get("training") or {}
+    if float(tcfg.get("momentum", 0.0) or 0.0) != 0.0:
+        problems.append("training.momentum")
+    if tcfg.get("reseed_each_round"):
+        problems.append("training.reseed_each_round")
+    defense = (cfg.get("defense") or {}).get("name", "none")
+    if defense not in (None, "none"):
+        catalog.load_plugins(cfg.get("plugins"))
+        comp = catalog.get("defense", defense)
+        parts = None if comp.hides_individual or comp.requires_aggregate else catalog.build_defense(
+            cfg.get("defense"), catalog.BuildContext())
+        if parts is None or parts.aggregator is not None or parts.server is not None:  # mudam o servidor
+            problems.append(f"defense.name={defense}")
+    return problems
+
+
 def run_flower(cfg: dict, rounds: int) -> dict:
     """Executa o cenário no Flower e devolve observações, verdade e acurácia final."""
+    problems = unsupported_settings(cfg)
+    if problems:
+        raise ValueError("adapter Flower não reproduz: " + ", ".join(problems))
     exp = cfg["experiment"]
     seed = exp.get("seed", 0)
     seed_everything(seed)
@@ -249,7 +286,7 @@ def run_flower(cfg: dict, rounds: int) -> dict:
     mcfg = cfg["model"]
     num_clients = dcfg["num_clients"]
 
-    _, _, x_test, y_test = load_dataset_flat(
+    x_train, y_train, x_test, y_test = load_dataset_flat(
         dcfg.get("dataset", "mnist"), root=dcfg.get("root", "data/raw")
     )
 
@@ -262,10 +299,21 @@ def run_flower(cfg: dict, rounds: int) -> dict:
     )
 
     selector = build_selector(cfg.get("participation", {}), num_clients, seed)
-    attack_cfg = cfg.get("attack") or {}
-    attack = None
-    if attack_cfg.get("name") not in (None, "none"):
-        attack = ContributionIsolationAttack(target_client=attack_cfg.get("target_client"))
+    # o ataque da configuração, montado pelo catálogo; aqui o servidor só entrega agregados e o
+    # modelo global, então ele precisa saber atacar a partir disso
+    catalog.load_plugins(cfg.get("plugins"))
+    attack = build_attack(cfg.get("attack"), model_fn=model_fn, seed=seed)
+    if attack is not None:
+        tcfg = cfg["training"]
+        attack.prepare(RunContext(
+            seed=seed, num_clients=num_clients,
+            training={"lr": tcfg.get("lr", 0.1), "local_epochs": tcfg.get("local_epochs", 5),
+                      "batch_size": client_batch_size(cfg), "momentum": 0.0},
+            client_data={cid: tuple(t.numpy() for t in make_client_tensors(x_train, y_train, part))
+                         for cid, part in enumerate(build_partition(dcfg, y_train.numpy(), num_clients, seed))},
+            test_data=(x_test.numpy(), y_test.numpy()),
+            public_data=x_test[:2000].numpy(),
+        ))
 
     strategy = RecordingFedAvg(
         initial_parameters=initial_parameters,
@@ -273,6 +321,7 @@ def run_flower(cfg: dict, rounds: int) -> dict:
         keep_global_fixed=(cfg.get("server") or {}).get("keep_global_fixed", False),
         num_clients=num_clients,
         attack=attack,
+        state_template=global_state,
     )
 
     # Ray enxuto (a simulação é pequena): CPUs e memória de objetos limitadas por ambiente
@@ -370,8 +419,7 @@ def main(argv=None) -> int:
     parser.add_argument("--skip-engine", action="store_true")
     args = parser.parse_args(argv)
 
-    with open(args.config, "r", encoding="utf-8") as fh:
-        cfg = yaml.safe_load(fh)
+    cfg = yaml.safe_load(catalog.find_file(args.config).read_text(encoding="utf-8"))
     rounds = args.rounds or cfg["training"]["rounds"]
 
     flower_result = run_flower(cfg, rounds)

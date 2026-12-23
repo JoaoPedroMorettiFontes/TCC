@@ -143,11 +143,12 @@ def test_run_suite_end_to_end_and_resume(tmp_path):
         "aggregation": {"name": "fedavg"},
         "server": {"observation": "aggregate", "keep_global_fixed": True},
         "defense": {"name": "secure_agg"},
-        "attack": {"name": "contribution_isolation", "target_client": 0},
+        "attack": {"name": "model_inversion", "target_client": 0, "target_classes": [0], "regime": "global",
+                   "loss_params": {"iterations": 20}, "naive_params": {"max_iterations": 20}},
     }
     suite = {
         "name": "mini", "base": str(tmp_path / "base.yaml"), "seeds": 2, "reference": "r4",
-        "metrics": ["mean_rel_l2_post", "P_rank"],
+        "metrics": ["mean_confidence_loss", "final_accuracy"],
         "conditions": [{"name": "r4", "set": {}}, {"name": "r8", "set": {"training.rounds": 8}}],
     }
     (tmp_path / "base.yaml").write_text(yaml.safe_dump(base), encoding="utf-8")
@@ -175,25 +176,33 @@ def test_run_suite_end_to_end_and_resume(tmp_path):
     assert len(run_suite.read_rows(out / "rows.jsonl")) == 4
 
 
-def test_inversion_attack_reports_isolation_metrics_in_aggregate_regime(tmp_path):
-    from experiments.runner import run_experiment
+def test_comparacao_pareada_por_semente():
+    """Com as mesmas sementes nas duas condições, o teste principal é o Wilcoxon pareado:
+    detecta um deslocamento pequeno e constante que o Mann-Whitney (não pareado) não vê."""
+    rng = np.random.default_rng(1)
+    base = rng.normal(0, 1, 30)
+    df = pd.DataFrame({
+        "condition": ["ref"] * 30 + ["desloc"] * 30,
+        "seed": list(range(30)) * 2,
+        "m": np.concatenate([base, base + 0.1 + rng.normal(0, 0.01, 30)]),
+    })
+    r = compare_to_reference(df, "ref", ["m"]).iloc[0]
+    assert r["test"] == "wilcoxon_pareado" and r["n_pairs"] == 30
+    assert r["p_value"] < 1e-5 and r["mw_p_value"] > 0.3
+    sem_semente = compare_to_reference(df.drop(columns="seed"), "ref", ["m"]).iloc[0]
+    assert sem_semente["test"] == "mann_whitney"
+    assert sem_semente["p_value"] == sem_semente["mw_p_value"]
 
-    cfg = {
-        "experiment": {"name": "agg", "seed": 2, "output_root": str(tmp_path)},
-        "data": {"dataset": "mnist", "root": "data/raw", "num_clients": 3,
-                 "samples_per_client": 20, "partition": "iid", "batch_size": 20},
-        "model": {"name": "mlp", "input_dim": 784, "hidden_dims": [4], "num_classes": 10},
-        "training": {"rounds": 6, "local_epochs": 1, "lr": 0.1, "device": "cpu"},
-        "participation": {"mode": "random", "subset_size": 2},
-        "aggregation": {"name": "fedavg"},
-        "server": {"observation": "aggregate", "keep_global_fixed": True},
-        "defense": {"name": "secure_agg"},
-        "attack": {"name": "model_inversion", "target_client": 0, "target_classes": [0],
-                   "loss_params": {"iterations": 20}, "naive_params": {"max_iterations": 20}},
-    }
-    res = run_experiment(cfg)
-    att = res["attack"]
-    assert att["regime"] == "aggregate" and att["P_rank"] == 3
-    assert att["recovery_rel_l2_post"] < 1e-5
-    assert "mean_confidence_loss" in att or att["per_class"]["0"]["num_reference_samples"] == 0
-    assert set(res["final"]["client_accuracy"]) == {"0", "1", "2"}
+
+def test_extract_row_keeps_peak_memory_and_cost_columns(tmp_path):
+    import pandas as pd
+    from evaluation.suite import extract_row
+
+    pd.DataFrame({"round": [1, 2], "upload_bytes_per_client": [100.0, 100.0],
+                  "secure_agg_time_s": [0.1, 0.3], "process_rss_mb": [10.0, 20.0]}).to_csv(
+        tmp_path / "rounds.csv", index=False)
+    row = extract_row({"run": {"wall_time_s": 1.0, "peak_rss_mb": 42.0}, "final": {}}, tmp_path)
+    assert row["peak_rss_mb"] == 42.0
+    assert row["eff_upload_bytes_per_client"] == 100.0
+    assert abs(row["eff_secure_agg_time_s"] - 0.2) < 1e-12
+    assert row["eff_process_rss_mb"] == 15.0

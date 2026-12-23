@@ -6,7 +6,7 @@ $ErrorActionPreference = "Stop"
 # Escala de ruído de DP sobre a agenda ativa de pares (P fixa, posto completo)
 foreach ($noise in @("0.002", "0.01", "0.05")) {
     Write-Host "==> DP noise_scale=$noise"
-    python -m experiments.runner --config experiments/configs/controlled_isolation_active.yaml `
+    python -m experiments.runner --config controlled_isolation_active `
         --set experiment.name=dp_noise_$noise `
         --set defense.name=dp_local `
         --set defense.dp.noise_scale=$noise
@@ -15,7 +15,7 @@ foreach ($noise in @("0.002", "0.01", "0.05")) {
 # Atenuação multi-rodada: mesma escala de ruído, agenda de pares repetida
 foreach ($rounds in @("20", "40")) {
     Write-Host "==> DP atenuação: rounds=$rounds"
-    python -m experiments.runner --config experiments/configs/controlled_isolation_active.yaml `
+    python -m experiments.runner --config controlled_isolation_active `
         --set experiment.name=dp_attenuation_rounds_$rounds `
         --set defense.name=dp_local `
         --set defense.dp.noise_scale=0.01 `
@@ -25,6 +25,6 @@ foreach ($rounds in @("20", "40")) {
 # Estabilidade entre sementes (composição aleatória)
 foreach ($seed in @("1", "2", "3")) {
     Write-Host "==> semente $seed"
-    python -m experiments.runner --config experiments/configs/controlled_isolation_random.yaml `
+    python -m experiments.runner --config controlled_isolation_random `
         --set experiment.seed=$seed
 }

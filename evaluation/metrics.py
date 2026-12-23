@@ -36,7 +36,7 @@ def psnr(a: np.ndarray, b: np.ndarray, max_val: float = 1.0) -> float:
 
 
 def ssim_image(a: np.ndarray, b: np.ndarray, data_range: float = 1.0) -> float:
-    """SSIM para imagens 2D (ou lotes), via scikit-image."""
+    """SSIM entre duas imagens 2D, via scikit-image (janela uniforme 7x7, padrão da biblioteca)."""
     from skimage.metrics import structural_similarity
 
     a = np.asarray(a, dtype=np.float64)

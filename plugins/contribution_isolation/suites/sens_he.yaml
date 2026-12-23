@@ -1,0 +1,22 @@
+# Tarefa 3f: custo e corretude do protótipo CKKS (parâmetros criptográficos e número de
+# clientes), com a recuperação do isolamento sobre os agregados decifrados.
+# Cada condição usa 10 sementes (HE é o caminho mais lento).
+name: sens_he
+base: plugins/contribution_isolation/configs/controlled_isolation_he.yaml
+seeds: 10
+reference: p8192_s40_n5
+metrics: [mean_rel_l2_post, eff_ckks_numeric_error_rel, eff_ciphertext_bytes_mean,
+          eff_aggregate_time_s, eff_decrypt_time_s, eff_defense_time_s, final_accuracy]
+conditions:
+  - name: p4096_s20_n5
+    set: {defense.he: {poly_modulus_degree: 4096, coeff_mod_bit_sizes: [40, 20, 40], global_scale_bits: 20}}
+  - name: p8192_s40_n5
+    set: {}
+  - name: p16384_s40_n5
+    set: {defense.he: {poly_modulus_degree: 16384, coeff_mod_bit_sizes: [60, 40, 40, 60], global_scale_bits: 40}}
+  - name: p16384_s50_n5
+    set: {defense.he: {poly_modulus_degree: 16384, coeff_mod_bit_sizes: [60, 50, 50, 60], global_scale_bits: 50}}
+  - name: p8192_s40_n3
+    set: {data.num_clients: 3, participation.subset_size: 2, training.rounds: 12}
+  - name: p8192_s40_n10
+    set: {data.num_clients: 10, participation.subset_size: 5, training.rounds: 24}

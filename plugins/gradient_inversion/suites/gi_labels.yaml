@@ -1,0 +1,39 @@
+# Hipóteses do atacante sobre rótulos e inicialização do casamento de atualização.
+# known = oráculo (limite superior); inferred = contagens pelo viés da saída (iDLG
+# generalizado); optimize = rótulos suaves otimizados (DLG original). init analytic = parte
+# dos candidatos da primeira camada (ataque híbrido).
+name: gi_labels
+base: plugins/gradient_inversion/configs/gradient_inversion.yaml
+seeds: 30
+reference: known_random
+metrics:
+- matching_ssim
+- matching_recovered_frac
+- gain_matching_ssim
+- matching_psnr
+- matching_delta_cosine
+- label_errors
+- mia_auc
+- mia_auc_control
+- gain_mia_auc
+conditions:
+- name: known_random
+  set:
+    attack.labels: known
+    attack.init: random
+- name: inferred_random
+  set:
+    attack.labels: inferred
+    attack.init: random
+- name: optimize_random
+  set:
+    attack.labels: optimize
+    attack.init: random
+- name: known_analytic
+  set:
+    attack.labels: known
+    attack.init: analytic
+- name: inferred_analytic
+  set:
+    attack.labels: inferred
+    attack.init: analytic
