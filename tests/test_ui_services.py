@@ -12,7 +12,7 @@ def test_all_presets_load_and_validate():
     presets = svc.list_presets()
     assert next(iter(presets)) == "controlled_baseline"  # os do núcleo vêm antes dos das extensões
     assert {"controlled_inversion_individual", *(f"vitrine_{a}{s}" for a in ("loss_based", "naive")
-                                                 for s in ("", "_dp", "_secure_agg"))} <= set(presets)
+                                                 for s in ("", "_dp", "_secure_agg", "_fashion", "_kmnist"))} <= set(presets)
     for name in presets:
         cfg = svc.load_preset(name)
         errors, _ = svc.validate_config(cfg)

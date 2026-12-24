@@ -1,0 +1,52 @@
+# Loss-based e naive com o treino convergido: a conclusão muda quando o modelo treina por mais rodadas?
+# O cenário de [12] para em 50 rodadas, e nele a acurácia ainda sobe, sobretudo fora do MNIST. Com a rede
+# de 10 neurônios ela estabiliza entre 100 e 200 rodadas nos três conjuntos.
+#
+# Cenário de [12] (5 clientes x 50 amostras, servidor que vê o modelo do cliente na última rodada):
+#   _r50   o do artigo, referência de cada conjunto;
+#   _r100, _r200   o mesmo, com mais rodadas;
+#   _r200_dp   200 rodadas com ruído de desvio 0,05 por peso (referência: 200 rodadas sem ruído).
+#
+# O ataque age sempre na última rodada. A semente fixa a partição e a inicialização, então as 50 primeiras
+# rodadas de cada semente são as mesmas em todas as condições sem ruído do mesmo conjunto.
+name: rodadas_inversao
+base: experiments/configs/paper_replication.yaml
+seeds: 20
+reference: mnist_r50
+metrics: [mean_corr_class_loss, mean_corr_class_loss_control, gain_corr_class_loss, mean_class_hit_loss,
+          mean_confidence_loss, mean_ssim_loss, mean_ssim_loss_control, gain_ssim_loss,
+          mean_corr_class_naive, mean_corr_class_naive_control, gain_corr_class_naive, mean_class_hit_naive,
+          mean_confidence_naive, mean_ssim_naive, mean_ssim_naive_control, gain_ssim_naive,
+          mean_ssim_blank, target_client_accuracy, final_accuracy, wall_time_s]
+conditions:
+  - name: mnist_r50
+    set: {data.dataset: mnist}
+  - name: mnist_r100
+    set: {data.dataset: mnist, training.rounds: 100}
+  - name: mnist_r200
+    set: {data.dataset: mnist, training.rounds: 200}
+  - name: mnist_r200_dp
+    reference: mnist_r200
+    set: {data.dataset: mnist, training.rounds: 200, defense.dp.noise_scale: 0.05}
+  - name: fashion_mnist_r50
+    set: {data.dataset: fashion_mnist}
+  - name: fashion_mnist_r100
+    reference: fashion_mnist_r50
+    set: {data.dataset: fashion_mnist, training.rounds: 100}
+  - name: fashion_mnist_r200
+    reference: fashion_mnist_r50
+    set: {data.dataset: fashion_mnist, training.rounds: 200}
+  - name: fashion_mnist_r200_dp
+    reference: fashion_mnist_r200
+    set: {data.dataset: fashion_mnist, training.rounds: 200, defense.dp.noise_scale: 0.05}
+  - name: kmnist_r50
+    set: {data.dataset: kmnist}
+  - name: kmnist_r100
+    reference: kmnist_r50
+    set: {data.dataset: kmnist, training.rounds: 100}
+  - name: kmnist_r200
+    reference: kmnist_r50
+    set: {data.dataset: kmnist, training.rounds: 200}
+  - name: kmnist_r200_dp
+    reference: kmnist_r200
+    set: {data.dataset: kmnist, training.rounds: 200, defense.dp.noise_scale: 0.05}

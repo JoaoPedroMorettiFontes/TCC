@@ -1,0 +1,39 @@
+# Os ataques de inversão de gradientes nos três conjuntos, no cenário mais favorável ao atacante (o das
+# vitrines: 20 clientes, camada oculta de 512 neurônios, 40 rodadas e o modelo congelado na 41a, servidor
+# que vê o delta do alvo). A gi_datasets faz a mesma pergunta num cenário mais difícil (100 neurônios, 16
+# amostras por cliente) e sem o imprint. Aqui, a mesma condição é comparada com a do MNIST.
+#   - _n8: 8 imagens por cliente; analítico e casamento, que parte dos candidatos analíticos;
+#   - _n64: 64 imagens, servidor passivo, só o analítico;
+#   - _n64_imprint: 64 imagens e servidor que adultera a primeira camada [18].
+name: gi_conjuntos_favoravel
+base: plugins/gradient_inversion/configs/vitrine_gi_individual.yaml
+seeds: 10
+reference: mnist_n8
+metrics: [analytic_ssim, analytic_recovered_frac, analytic_exact_frac, gain_analytic_ssim, matching_ssim,
+          matching_recovered_frac, gain_matching_ssim, imprint_ssim, imprint_recovered_frac,
+          imprint_exact_frac, gain_imprint_ssim, blank_ssim, blank_recovered_frac, final_accuracy, wall_time_s]
+conditions:
+  - name: mnist_n8
+    set: {data.dataset: mnist}
+  - name: mnist_n64
+    set: {data.dataset: mnist, data.samples_per_client: 64, data.batch_size: 64, attack.methods: [analytic]}
+  - name: mnist_n64_imprint
+    set: {data.dataset: mnist, data.samples_per_client: 64, data.batch_size: 64, server.model_manipulation: true, attack.methods: [analytic, imprint]}
+  - name: fashion_mnist_n8
+    reference: mnist_n8
+    set: {data.dataset: fashion_mnist}
+  - name: fashion_mnist_n64
+    reference: mnist_n64
+    set: {data.dataset: fashion_mnist, data.samples_per_client: 64, data.batch_size: 64, attack.methods: [analytic]}
+  - name: fashion_mnist_n64_imprint
+    reference: mnist_n64_imprint
+    set: {data.dataset: fashion_mnist, data.samples_per_client: 64, data.batch_size: 64, server.model_manipulation: true, attack.methods: [analytic, imprint]}
+  - name: kmnist_n8
+    reference: mnist_n8
+    set: {data.dataset: kmnist}
+  - name: kmnist_n64
+    reference: mnist_n64
+    set: {data.dataset: kmnist, data.samples_per_client: 64, data.batch_size: 64, attack.methods: [analytic]}
+  - name: kmnist_n64_imprint
+    reference: mnist_n64_imprint
+    set: {data.dataset: kmnist, data.samples_per_client: 64, data.batch_size: 64, server.model_manipulation: true, attack.methods: [analytic, imprint]}

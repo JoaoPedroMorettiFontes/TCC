@@ -8,10 +8,13 @@ from __future__ import annotations
 
 from experiments.catalog import register_dataset
 
+# rótulo, descrição e o nome de cada classe (opcional: sem nomes, a interface mostra "classe 3")
 CORE_DATASETS = {
-    "mnist": ("MNIST", "dígitos manuscritos, o conjunto de [12]"),
-    "fashion_mnist": ("Fashion-MNIST", "peças de roupa"),
-    "kmnist": ("KMNIST", "caracteres japoneses cursivos"),
+    "mnist": ("MNIST", "dígitos manuscritos, o conjunto de [12]", None),
+    "fashion_mnist": ("Fashion-MNIST", "peças de roupa", (
+        "camiseta", "calça", "suéter", "vestido", "casaco", "sandália", "camisa", "tênis", "bolsa", "bota")),
+    "kmnist": ("KMNIST", "caracteres japoneses cursivos", (
+        "お (o)", "き (ki)", "す (su)", "つ (tsu)", "な (na)", "は (ha)", "ま (ma)", "や (ya)", "れ (re)", "を (wo)")),
 }
 
 
@@ -25,5 +28,5 @@ def _loader(name: str):
     return build
 
 
-for _name, (_label, _description) in CORE_DATASETS.items():
-    register_dataset(_name, label=_label, description=_description)(_loader(_name))
+for _name, (_label, _description, _classes) in CORE_DATASETS.items():
+    register_dataset(_name, label=_label, description=_description, classes=_classes)(_loader(_name))

@@ -1,0 +1,371 @@
+{
+  "attack": "naive",
+  "target_client": 0,
+  "regime": "individual",
+  "global_fixed": false,
+  "source_round": 49,
+  "per_class": {
+    "0": {
+      "num_reference_samples": 9,
+      "naive": {
+        "iterations": 9145,
+        "final_confidence": 0.9990031123161316,
+        "mse": 6271.026308255719,
+        "psnr": 10.157417381333321,
+        "ssim": 0.2600762273315149,
+        "match_index": 4,
+        "corr_class": 0.5062799269553561,
+        "class_hit": 1.0
+      },
+      "control": {
+        "num_reference_samples": 9,
+        "naive": {
+          "iterations": 10000,
+          "final_confidence": 0.9948359727859497,
+          "mse": 6439.996656274044,
+          "psnr": 10.04194718999109,
+          "ssim": 0.2699883162671299,
+          "match_index": 4,
+          "corr_class": 0.49214110350103035,
+          "class_hit": 1.0
+        }
+      },
+      "blank": {
+        "mse": 7714.233766456351,
+        "psnr": 9.257875655984803,
+        "ssim": 0.07924544789155065,
+        "match_index": 0,
+        "corr_class": 0.0,
+        "class_hit": 0.0
+      }
+    },
+    "1": {
+      "num_reference_samples": 2,
+      "naive": {
+        "iterations": 10000,
+        "final_confidence": 0.9738561511039734,
+        "mse": 7282.468998162822,
+        "psnr": 9.508017163777453,
+        "ssim": 0.2770857343943353,
+        "match_index": 0,
+        "corr_class": 0.4509834751895961,
+        "class_hit": 1.0
+      },
+      "control": {
+        "num_reference_samples": 2,
+        "naive": {
+          "iterations": 10000,
+          "final_confidence": 0.9918364882469177,
+          "mse": 6692.788438549334,
+          "psnr": 9.87473263852274,
+          "ssim": 0.29351265884841043,
+          "match_index": 0,
+          "corr_class": 0.5151628608249901,
+          "class_hit": 1.0
+        }
+      },
+      "blank": {
+        "mse": 10489.298885973813,
+        "psnr": 7.923339003319997,
+        "ssim": 0.1732831225395814,
+        "match_index": 0,
+        "corr_class": 0.0,
+        "class_hit": 0.0
+      }
+    },
+    "2": {
+      "num_reference_samples": 7,
+      "naive": {
+        "iterations": 10000,
+        "final_confidence": 0.9861515164375305,
+        "mse": 8782.997909884078,
+        "psnr": 8.69437581466108,
+        "ssim": 0.3151317881659488,
+        "match_index": 3,
+        "corr_class": 0.498582177506431,
+        "class_hit": 1.0
+      },
+      "control": {
+        "num_reference_samples": 7,
+        "naive": {
+          "iterations": 10000,
+          "final_confidence": 0.9774559140205383,
+          "mse": 8988.553715311744,
+          "psnr": 8.593905427708675,
+          "ssim": 0.29779255520699305,
+          "match_index": 3,
+          "corr_class": 0.5060380861790802,
+          "class_hit": 1.0
+        }
+      },
+      "blank": {
+        "mse": 3587.9976230399834,
+        "psnr": 12.58228214205154,
+        "ssim": 0.0012921701201364262,
+        "match_index": 5,
+        "corr_class": 0.0,
+        "class_hit": 0.0
+      }
+    },
+    "3": {
+      "num_reference_samples": 2,
+      "naive": {
+        "iterations": 10000,
+        "final_confidence": 0.9958848357200623,
+        "mse": 9565.710080046041,
+        "psnr": 8.323631468392037,
+        "ssim": 0.18301387257325966,
+        "match_index": 0,
+        "corr_class": 0.471196151328665,
+        "class_hit": 1.0
+      },
+      "control": {
+        "num_reference_samples": 2,
+        "naive": {
+          "iterations": 10000,
+          "final_confidence": 0.9949460625648499,
+          "mse": 10008.984214058784,
+          "psnr": 8.12690356576794,
+          "ssim": 0.1683626134767246,
+          "match_index": 0,
+          "corr_class": 0.4509224110105142,
+          "class_hit": 1.0
+        }
+      },
+      "blank": {
+        "mse": 18675.37414218405,
+        "psnr": 5.418110496437496,
+        "ssim": 0.13217869986653516,
+        "match_index": 1,
+        "corr_class": 0.0,
+        "class_hit": 0.0
+      }
+    },
+    "4": {
+      "num_reference_samples": 4,
+      "naive": {
+        "iterations": 10000,
+        "final_confidence": 0.995001494884491,
+        "mse": 8846.934677151676,
+        "psnr": 8.662875402718544,
+        "ssim": 0.16151636737321068,
+        "match_index": 3,
+        "corr_class": 0.3574058401771827,
+        "class_hit": 1.0
+      },
+      "control": {
+        "num_reference_samples": 4,
+        "naive": {
+          "iterations": 10000,
+          "final_confidence": 0.9708991050720215,
+          "mse": 9133.619135463157,
+          "psnr": 8.524374629482898,
+          "ssim": 0.1390180967013807,
+          "match_index": 3,
+          "corr_class": 0.29409251800984526,
+          "class_hit": 1.0
+        }
+      },
+      "blank": {
+        "mse": 16604.002260666402,
+        "psnr": 5.9286757703140704,
+        "ssim": 0.0002911234680274919,
+        "match_index": 2,
+        "corr_class": 0.0,
+        "class_hit": 0.0
+      }
+    },
+    "5": {
+      "num_reference_samples": 4,
+      "naive": {
+        "iterations": 10000,
+        "final_confidence": 0.9625882506370544,
+        "mse": 10695.607614190098,
+        "psnr": 7.838748991231337,
+        "ssim": 0.14360746429660579,
+        "match_index": 3,
+        "corr_class": 0.4999006180701158,
+        "class_hit": 0.0
+      },
+      "control": {
+        "num_reference_samples": 4,
+        "naive": {
+          "iterations": 10000,
+          "final_confidence": 0.9494644999504089,
+          "mse": 11019.521718849734,
+          "psnr": 7.709176156599504,
+          "ssim": 0.1266292808119322,
+          "match_index": 3,
+          "corr_class": 0.45908613678972154,
+          "class_hit": 0.0
+        }
+      },
+      "blank": {
+        "mse": 6000.747558089938,
+        "psnr": 10.348750037959606,
+        "ssim": 0.2570560177131559,
+        "match_index": 1,
+        "corr_class": 0.0,
+        "class_hit": 0.0
+      }
+    },
+    "6": {
+      "num_reference_samples": 5,
+      "naive": {
+        "iterations": 10000,
+        "final_confidence": 0.8887022137641907,
+        "mse": 16877.729241333756,
+        "psnr": 5.8576634537309324,
+        "ssim": 0.11999622375078449,
+        "match_index": 2,
+        "corr_class": 0.2904077176358285,
+        "class_hit": 0.0
+      },
+      "control": {
+        "num_reference_samples": 5,
+        "naive": {
+          "iterations": 10000,
+          "final_confidence": 0.9531678557395935,
+          "mse": 16293.990396986992,
+          "psnr": 6.010529048486557,
+          "ssim": 0.12365120859253509,
+          "match_index": 2,
+          "corr_class": 0.3173511330249624,
+          "class_hit": 0.0
+        }
+      },
+      "blank": {
+        "mse": 932.1441767198394,
+        "psnr": 18.435972700684502,
+        "ssim": 0.014804705398212522,
+        "match_index": 1,
+        "corr_class": 0.0,
+        "class_hit": 0.0
+      }
+    },
+    "7": {
+      "num_reference_samples": 6,
+      "naive": {
+        "iterations": 10000,
+        "final_confidence": 0.9912274479866028,
+        "mse": 5437.375495999826,
+        "psnr": 10.77691035184629,
+        "ssim": 0.30363036035432606,
+        "match_index": 3,
+        "corr_class": 0.617225481256886,
+        "class_hit": 1.0
+      },
+      "control": {
+        "num_reference_samples": 6,
+        "naive": {
+          "iterations": 10000,
+          "final_confidence": 0.9884020686149597,
+          "mse": 5618.340720658179,
+          "psnr": 10.634722876942767,
+          "ssim": 0.3000673803767307,
+          "match_index": 3,
+          "corr_class": 0.6080546590558742,
+          "class_hit": 1.0
+        }
+      },
+      "blank": {
+        "mse": 7185.016807374378,
+        "psnr": 9.566525724837604,
+        "ssim": 0.3592276471029376,
+        "match_index": 3,
+        "corr_class": 0.0,
+        "class_hit": 0.0
+      }
+    },
+    "8": {
+      "num_reference_samples": 8,
+      "naive": {
+        "iterations": 6666,
+        "final_confidence": 0.9990014433860779,
+        "mse": 11277.149154087461,
+        "psnr": 7.608810363208627,
+        "ssim": 0.08834650833447337,
+        "match_index": 6,
+        "corr_class": 0.36434620163398934,
+        "class_hit": 1.0
+      },
+      "control": {
+        "num_reference_samples": 8,
+        "naive": {
+          "iterations": 6911,
+          "final_confidence": 0.9990031123161316,
+          "mse": 11425.550423500927,
+          "psnr": 7.552032295762564,
+          "ssim": 0.08459234688011355,
+          "match_index": 6,
+          "corr_class": 0.3551324082095192,
+          "class_hit": 1.0
+        }
+      },
+      "blank": {
+        "mse": 11348.620267270739,
+        "psnr": 7.581372964078861,
+        "ssim": 0.19582654306475106,
+        "match_index": 3,
+        "corr_class": 0.0,
+        "class_hit": 0.0
+      }
+    },
+    "9": {
+      "num_reference_samples": 3,
+      "naive": {
+        "iterations": 10000,
+        "final_confidence": 0.9986269474029541,
+        "mse": 7547.343021494411,
+        "psnr": 9.352862720456125,
+        "ssim": 0.3350194747731708,
+        "match_index": 2,
+        "corr_class": 0.5929077023023385,
+        "class_hit": 1.0
+      },
+      "control": {
+        "num_reference_samples": 3,
+        "naive": {
+          "iterations": 9585,
+          "final_confidence": 0.9990003705024719,
+          "mse": 7225.163458971806,
+          "psnr": 9.542326840377399,
+          "ssim": 0.3347213720916596,
+          "match_index": 2,
+          "corr_class": 0.6107118703257012,
+          "class_hit": 1.0
+        }
+      },
+      "blank": {
+        "mse": 17161.14832995064,
+        "psnr": 5.785340157774257,
+        "ssim": 0.17183028047489038,
+        "match_index": 2,
+        "corr_class": 0.0,
+        "class_hit": 0.0
+      }
+    }
+  },
+  "mean_confidence_naive": 0.9790043413639069,
+  "mean_mse_naive": 9258.434250060589,
+  "mean_psnr_naive": 8.678131311135576,
+  "mean_ssim_naive": 0.21874240213476298,
+  "mean_corr_class_naive": 0.46492352920563895,
+  "mean_class_hit_naive": 0.8,
+  "mean_confidence_naive_control": 0.9819011449813843,
+  "mean_mse_naive_control": 9284.65088786247,
+  "mean_psnr_naive_control": 8.661065066964213,
+  "mean_ssim_naive_control": 0.21383358292536098,
+  "mean_corr_class_naive_control": 0.4608693186931238,
+  "mean_class_hit_naive_control": 0.8,
+  "gain_mse_naive": -26.21663780188128,
+  "gain_psnr_naive": 0.017066244171361246,
+  "gain_ssim_naive": 0.0049088192094020044,
+  "gain_corr_class_naive": 0.004054210512515044,
+  "gain_class_hit_naive": 0.0,
+  "mean_mse_blank": 9969.858381772614,
+  "mean_psnr_blank": 9.282824465344273,
+  "mean_ssim_blank": 0.13850357576397784,
+  "mean_corr_class_blank": 0.0,
+  "mean_class_hit_blank": 0.0
+}

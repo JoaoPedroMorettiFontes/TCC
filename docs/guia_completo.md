@@ -44,13 +44,16 @@ que cada defesa muda nisso, a que custo?
    (seção 6.1).
 2. **Os dois ataques revelam a classe, não o cliente.** O loss-based desenha a forma do dígito
    pedido: a correlação com a média das fotos do cliente é 0,72, com 10 de 10 dígitos certos.
-   O naive, que não usa gradiente, chega à mesma classe com muito menos nitidez: 0,30, também com
-   10 de 10. Nos dois, o mesmo ataque no modelo global, antes de o cliente treinar, dá quase o
+   O naive, que não usa gradiente, chega à mesma classe com menos nitidez: 0,30, também com
+   10 de 10. Parte dessa diferença é o corte em 3000 iterações: com 10000 o naive chega a 0,51, e o
+   loss-based não muda (`iteracoes_inversao`, seção 6.1.3). Nos dois, o mesmo ataque no modelo global, antes de o cliente treinar, dá quase o
    mesmo valor. O que a última atualização do cliente acrescenta existe e é consistente, mas é
    menos de 1% do valor (loss-based: ganho mediano de 0,007, positivo em 96% das sementes; naive:
    0,002, em 84%). Quando os dados do cliente são muito desbalanceados, chega a cerca de 4% no
    loss-based e 7% no naive (seção 6.1). Vale também no Fashion-MNIST, no KMNIST e em redes maiores,
-   com um ganho um pouco maior no KMNIST, de 2% a 3% (`conjuntos_inversao`, seção 6.1.1).
+   com um ganho um pouco maior no KMNIST, de 2% a 3% (`conjuntos_inversao`, seção 6.1.1). Quando o
+   treino converge (200 rodadas em vez de 50), o ganho cai a 0,2% ou menos no loss-based e some no naive,
+   nos três conjuntos (`rodadas_inversao`, seção 6.1.2).
 3. **A SSIM sozinha engana.** Uma imagem toda preta tem SSIM maior (0,325) que a reconstrução,
    porque o fundo dos dígitos é preto. Por isso toda execução tem controles, e a inversão de
    modelo ganhou uma medida da forma, que dá 0 para uma imagem vazia (seção 3.6).
@@ -105,7 +108,10 @@ que cada defesa muda nisso, a que custo?
    com a janela gaussiana 11x11 de [39] em vez da uniforme 7x7 muda os níveis em cerca de uma
    amostra em 16 e nenhuma conclusão (`gi_janela_ssim`). Com o orçamento de iterações de [5]
    (4800 iterações, 4 inícios), o casamento mais que dobra o que recupera onde já funcionava
-   (19% para 44%, 10 sementes) e continua sem recuperar nada onde falhava (`gi_orcamento`).
+   (19% para 44%, 10 sementes) e continua sem recuperar nada onde falhava (`gi_orcamento`). No cenário mais
+   favorável (camada de 512 neurônios), o vazamento é igual em roupas e caracteres japoneses: com 8 fotos por
+   cliente, 56% a 62% saem como cópias exatas; com 64 e um servidor que adultera o modelo, 81% a 85%
+   (`gi_conjuntos_favoravel`, 10 sementes).
 11. **LoRA é um gargalo para a reconstrução, não para o pertencimento** (seção 6.9, 20
    sementes). Com posto até 4, a mediana de amostras recuperadas é zero e o ganho sobre o
    controle não é significativo (81% no ajuste fino completo), mas a AUC de pertencimento fica
@@ -221,7 +227,7 @@ G_i = (A_r - Σ p_rj G_j) / p_ri, sem quebrar proteção alguma. Com dois ou mai
 subtração dá só a soma deles, e separar um exige o modelo fixo e várias rodadas (seção 3.4); as
 linhas dos clientes visíveis entram então na matriz P como equações a mais. Com DP local, o que
 se obtém é sempre o delta já com ruído. O modo `partial` é uma capacidade da plataforma, com
-testes; nenhuma das 27 suítes o usa, então não há resultado estatístico dele neste guia.
+testes; nenhuma das 30 suítes o usa, então não há resultado estatístico dele neste guia.
 
 **Quando o ataque age** também se escolhe: `attack.attack_round` = r faz o ataque usar só o que
 foi visto até a rodada r (0, o padrão, espera o fim do treino). O treino segue até o fim.
@@ -291,7 +297,8 @@ tentativa e erro, por isso o desenho sai granulado, com restos dos pixels inicia
 
 Como não precisa dos pesos, serviria também a quem só pode consultar o modelo. Nas execuções deste
 trabalho os dois ataques partem do mesmo servidor e do mesmo modelo, como em [12], e recebem o mesmo
-número máximo de iterações.
+número máximo de iterações. As 3000 de [12] são poucas para o naive, que mexe em 30 pixels por vez: com
+10000 o desenho fica bem mais nítido (seção 6.1.3).
 
 #### 3.3.3 O que os dois têm em comum: medida, modelo invertido e controles
 
@@ -878,11 +885,12 @@ e figuras; lendo a cópia congelada `resultados_suites/` (o padrão), ele não r
   Resultados" (vitrine) seleciona a execução e muda para Resultados. Leituras pesadas (execuções
   e os `.npz` do isolamento) ficam em cache até os arquivos mudarem.
 - **Início**: abre com o **núcleo**, uma seção para o loss-based e outra para o naive. Cada uma tem
-  três cenários (sem defesa, defesa com ruído, agregação segura), em linguagem para quem não conhece
-  o assunto. Cada cenário tem um título que diz o resultado, um parágrafo explicando o que acontece e
-  uma grade com os dígitos de 0 a 9 nas colunas: a foto real mais parecida e os desenhos daquele
-  ataque, pelo modelo do cliente e pelo controle. Embaixo de cada desenho, a correlação com a
-  média das fotos daquele dígito (seção 3.6). Uma linha de resultado fecha o cenário; precisão,
+  cinco cenários, em linguagem para quem não conhece o assunto: três no MNIST (sem defesa, defesa com
+  ruído, agregação segura) e o cenário sem defesa no Fashion-MNIST e no KMNIST. Cada cenário tem um
+  título, um parágrafo explicando o que acontece e uma grade com as dez classes nas colunas: a foto
+  real mais parecida e os desenhos daquele ataque, pelo modelo do cliente e pelo controle. As classes
+  aparecem pelo nome quando o conjunto de dados os informa (camiseta, calça). Embaixo de cada
+  desenho, a correlação com a média das fotos daquela classe (seção 3.6). Uma linha de resultado fecha o cenário; precisão,
   configuração e nome da execução ficam em "Detalhes técnicos". O modelo global do controle não é
   "um modelo que nunca viu o cliente": nas 49 rodadas anteriores o cliente também treinou, diluído
   na média dos 5. A comparação mede, portanto, o que a atualização observada acrescenta, não tudo
@@ -892,7 +900,7 @@ e figuras; lendo a cópia congelada `resultados_suites/` (o padrão), ele não r
   O diagrama é o mesmo desenho da prévia (abaixo).
   Depois vêm as **extensões** instaladas, cada uma com os cenários dela (servidor vê a
   atualização, agregação segura, defesa com ruído, separar um cliente da soma, quem estava no
-  treino, servidor desonesto) e a **matriz "o que sobrevive a cada proteção"** (medianas das
+  treino, servidor desonesto nos três conjuntos de dados) e a **matriz "o que sobrevive a cada proteção"** (medianas das
   suítes `gi_regimes` e `mia_regimes`). Sem extensões, essa parte da página some.
   As execuções da vitrine estão versionadas numa cópia leve em `resultados_vitrine/`
   (`scripts/freeze_results.py --vitrine`), que a interface usa quando `results/` não tem a
@@ -1018,8 +1026,9 @@ python scripts/run_suite.py replication_check --out results/suites/replication_c
 python scripts/run_queue.py defesas_inversao lora_inversao --root results/suites --workers 5
 python scripts/make_report.py --results results/suites --out notes/figuras
 python scripts/demo_runs.py          # execuções curadas em results/ (as de extensões, se instaladas)
-python scripts/vitrine_runs.py       # cenários da vitrine (~20 min) + figuras vitrine_loss_based, vitrine_naive e vitrine
-python scripts/vitrine_runs.py loss_based naive     # só os do núcleo (~2 min)
+python scripts/vitrine_runs.py       # cenários da vitrine (~25 min) + figuras vitrine_loss_based, vitrine_naive e vitrine
+python scripts/vitrine_runs.py loss_based naive     # só os do núcleo (~4 min)
+python scripts/vitrine_runs.py fashion kmnist       # só os cenários em outros conjuntos de dados
 python scripts/sweep_vitrine.py D sweep_D.jsonl 3   # varreduras exploratórias A a E (seções 6.10 e 6.11)
 python scripts/freeze_results.py     # copia os CSVs de results/suites para resultados_suites/ (+ hashes)
 python scripts/freeze_results.py --vitrine   # cópia leve das execuções vitrine_* (resultados_vitrine/)
@@ -1126,7 +1135,8 @@ Contratos:
   analítico se desliga sozinho se a primeira camada não for densa; isolamento, casamento,
   pertencimento, DP e CKKS funcionam com qualquer modelo.
 - **Conjunto de dados**: uma função registrada com `register_dataset` que devolve treino e teste em
-  imagens 28x28 de 0 a 1 e rótulos de 0 a 9. Outros formatos de imagem e outro número de classes
+  imagens 28x28 de 0 a 1 e rótulos de 0 a 9. O registro pode dar um nome a cada classe (`classes`), que
+  a interface mostra nos desenhos do loss-based e do naive. Outros formatos de imagem e outro número de classes
   não são aceitos: ataques, medidas e painéis supõem esse.
 
 As reestruturações de 2026-12-21 (catálogo) e 2026-12-22 (núcleo e extensões) não mudaram nenhum
@@ -1273,7 +1283,8 @@ Leitura:
    no loss-based e 0,295 no naive, com o mesmo número máximo de iterações. O loss-based usa os pesos
    para saber em que direção mexer todos os pixels; o naive só tem a confiança e tenta mudanças ao
    acaso. Eles diferem também na imagem inicial e no critério de parada (seção 3.3), e a suíte não
-   separa quanto cada diferença pesa.
+   separa quanto cada diferença pesa. O orçamento pesa bastante: com 10000 iterações o naive vai a 0,51 e o
+   loss-based fica em 0,72 (seção 6.1.3).
 3. **O ruído apaga o naive antes.** Em sigma = 0,05 o loss-based guarda 32% da correlação e 9 de 10
    dígitos certos; o naive, 25% e 6 de 10.
 4. **Nenhum dos dois depende muito do cliente.** O modelo global sem a atualização do alvo gera
@@ -1408,15 +1419,18 @@ Leitura:
 2. **O ganho do cliente é pequeno, mas não é igual em todo conjunto.** Na rede de 10 neurônios ele é
    menos de 1% do valor no MNIST (nos dois ataques) e no Fashion-MNIST (no loss-based, p = 0,15; no naive
    não há ganho). No KMNIST chega a cerca de 3% no loss-based e 2% no naive, positivo em todas as
-   sementes. O KMNIST é também onde o modelo mais decora os dados do cliente: acurácia de 0,94 neles
-   contra 0,51 no teste. As duas coisas aparecem juntas; a suíte não testa se uma causa a outra.
+   sementes. Boa parte disso vem de o treino ainda não ter convergido na rodada 50: com 200 rodadas o
+   ganho no KMNIST cai a 0,2% no loss-based e some no naive (seção 6.1.2).
 3. **Uma rede mais robusta acerta mais, mas não ajuda o ataque.** Com 100 neurônios a acurácia sobe de 3
    a 4 pontos e a correlação quase não muda (de 0,01 a 0,04 a mais). Com a CNN a acurácia sobe de 6 a 10
    pontos e a correlação cai muito: de 0,72 para 0,47 no loss-based e de 0,29 para 0,19 no naive, no
    MNIST, com quedas parecidas nos outros dois. A confiança do modelo no desenho chega a 0,99 ou mais:
    os ataques acham imagens que a CNN reconhece sem dúvida e que se parecem menos com a classe. Isso
    **não mostra que a CNN protege**. Mostra que estes dois ataques, que não usam nenhum conhecimento sobre
-   como são as imagens, desenham pior nela.
+   como são as imagens, desenham pior nela. No naive, a comparação entre redes tem uma ressalva: nas redes de
+   10 e de 100 neurônios ele é cortado antes de terminar (confiança de 0,63 a 0,93), e na CNN não (0,99 ou
+   mais). A queda com a CNN seria maior com mais iterações, já que a rede de 10 chega a 0,51 no MNIST; sobre a
+   de 100, não se sabe (seção 6.1.3).
 4. **Otimizar mais não revela mais.** Com passo maior e momento, o loss-based deixa o modelo mais confiante
    (0,80 para 0,98 no Fashion-MNIST), mas a correlação cai um pouco nos três conjuntos (0,01 a 0,03).
    O SSIM discorda e sobe (0,281 para 0,332 no MNIST); ele compara com uma única foto e conta também
@@ -1431,10 +1445,156 @@ Leitura:
    (67%), a imagem vazia tem SSIM maior que o do ataque padrão. No Fashion-MNIST (50%) é o contrário para o
    loss-based na rede de 10 neurônios: 0,248 contra 0,171. É mais uma razão para não ler o SSIM sem controle (seção 3.6).
 
-Limites: a correlação não se compara entre conjuntos, porque a média de cada classe é outra. A
-CNN não foi testada com ruído.
+Limites: a correlação não se compara entre conjuntos, porque a média de cada classe é outra. A CNN não
+foi testada com ruído. As 50 rodadas são as do artigo, e com elas o treino ainda não convergiu (seção 6.1.2).
 São imagens 28x28 em tons de cinza e redes pequenas; nada aqui diz o que aconteceria com fotos coloridas
 ou modelos grandes. Um ataque que parta de conhecimento prévio sobre as imagens fica como trabalho futuro.
+
+### 6.1.2 E se o treino convergir? Mais rodadas (`rodadas_inversao`, 20 sementes)
+
+O cenário de [12] para em 50 rodadas, e nele a acurácia ainda está subindo. Com a rede de 10 neurônios
+ela só estabiliza entre 100 e 200 rodadas, nos três conjuntos: da rodada 200 à 400 muda menos de meio
+ponto (medido à parte, em 3 sementes). A suíte repete os dois ataques com 50, 100 e 200 rodadas e, com 200,
+também com ruído de sigma = 0,05. As 50 rodadas continuam como referência, porque são o cenário do artigo;
+as 60 execuções delas deram exatamente os mesmos valores que em `conjuntos_inversao`. O ataque age sempre
+na última rodada. Figura: `notes/figuras/rodadas_inversao.png`.
+
+*Loss-based:*
+
+| dados | rodadas | correlação (controle) | ganho (% > 0; p) | classes certas | acurácia nos dados do alvo | acurácia no teste |
+| --- | --- | --- | --- | --- | --- | --- |
+| MNIST | 50 (referência) | 0,724 (0,720) | +0,005 (95%; p < 1e-4) | 100% | 0,96 | 0,789 |
+| MNIST | 100 | 0,701 (0,699) | +0,002 (90%; p < 1e-4) | 100% | 1,00 | 0,809 |
+| MNIST | 200 | 0,683 (0,682) | +0,0006 (95%; p < 1e-4) | 100% | 1,00 | 0,810 |
+| MNIST | 200, com ruído | 0,147 (0,149) | -0,002 (35%; p = 0,53) | 80% | 1,00 | 0,724 |
+| Fashion-MNIST | 50 (referência) | 0,587 (0,580) | +0,004 (85%; p = 0,13) | 90% | 0,80 | 0,684 |
+| Fashion-MNIST | 100 | 0,513 (0,510) | +0,003 (65%; p = 0,53) | 90% | 0,94 | 0,722 |
+| Fashion-MNIST | 200 | 0,481 (0,480) | +0,0009 (75%; p = 0,20) | 95% | 1,00 | 0,734 |
+| Fashion-MNIST | 200, com ruído | 0,080 (0,086) | -0,0008 (45%; p = 0,70) | 60% | 0,98 | 0,677 |
+| KMNIST | 50 (referência) | 0,568 (0,554) | +0,015 (100%; p < 1e-4) | 100% | 0,94 | 0,510 |
+| KMNIST | 100 | 0,528 (0,524) | +0,004 (100%; p < 1e-4) | 100% | 1,00 | 0,522 |
+| KMNIST | 200 | 0,510 (0,509) | +0,001 (100%; p < 1e-4) | 100% | 1,00 | 0,524 |
+| KMNIST | 200, com ruído | 0,114 (0,116) | -0,0009 (35%; p = 0,70) | 90% | 1,00 | 0,412 |
+
+*Naive* (os modelos são os mesmos):
+
+| dados | rodadas | correlação (controle) | ganho (% > 0; p) | classes certas |
+| --- | --- | --- | --- | --- |
+| MNIST | 50 (referência) | 0,286 (0,285) | +0,002 (80%; p = 0,016) | 100% |
+| MNIST | 100 | 0,271 (0,270) | +0,0007 (60%; p = 1,00) | 100% |
+| MNIST | 200 | 0,248 (0,248) | -0,0001 (50%; p = 1,00) | 100% |
+| MNIST | 200, com ruído | 0,014 (0,019) | +0,0003 (60%; p = 1,00) | 20% |
+| Fashion-MNIST | 50 (referência) | 0,242 (0,243) | -0,0007 (45%; p = 1,00) | 80% |
+| Fashion-MNIST | 100 | 0,217 (0,219) | 0,0000 (50%; p = 1,00) | 90% |
+| Fashion-MNIST | 200 | 0,199 (0,198) | +0,0003 (60%; p = 1,00) | 90% |
+| Fashion-MNIST | 200, com ruído | 0,015 (0,015) | -0,002 (20%; p = 0,24) | 20% |
+| KMNIST | 50 (referência) | 0,246 (0,242) | +0,005 (100%; p < 1e-4) | 100% |
+| KMNIST | 100 | 0,224 (0,223) | +0,0009 (75%; p = 0,05) | 100% |
+| KMNIST | 200 | 0,201 (0,202) | -0,0005 (40%; p = 1,00) | 100% |
+| KMNIST | 200, com ruído | 0,021 (0,021) | -0,0009 (30%; p = 0,98) | 20% |
+
+Contra a referência (com ruído, contra 200 rodadas sem ruído), todas as diferenças de correlação e de
+acurácia são significativas (p < 0,001, Wilcoxon pareado com Holm).
+
+Leitura:
+
+1. **Com o treino convergido, o que o cliente acrescenta quase desaparece.** No loss-based o ganho cai a
+   0,001 ou menos nos três conjuntos, até 0,2% do valor. Ainda é positivo em 75% a 100% das sementes, mas
+   no Fashion-MNIST não é significativo (p = 0,20). No naive, com 200 rodadas, não há ganho em nenhum conjunto. No KMNIST, onde ele era de 2% a 3% com 50
+   rodadas, a queda é significativa nos dois ataques (p < 1e-4).
+2. **O motivo provável é o tamanho da última atualização.** O ganho mede só o que ela acrescenta, e ela
+   encolhe quando o modelo já acerta os dados do cliente: da rodada 50 à 200, a norma cai cerca de 2,5 vezes
+   no Fashion-MNIST, 6 no MNIST e 8 no KMNIST (medido à parte, em 2 sementes). Por isso o ganho maior no
+   KMNIST, na seção 6.1.1, não se explica por o modelo decorar mais os dados dali: com 200 rodadas ele
+   acerta 100% das fotos do cliente, e o ganho some.
+3. **Isso não quer dizer que o modelo contenha menos do cliente.** O controle é o modelo global, que já traz
+   as contribuições dele nas rodadas anteriores. A suíte mostra que atacar o modelo do cliente em vez do
+   global deixa de render, não que treinar mais protege.
+4. **Treinar mais também não melhora os desenhos.** A acurácia sobe 2 pontos no MNIST, 5 no Fashion-MNIST e 1
+   no KMNIST, e a correlação cai nos dois ataques: no loss-based, de 0,72 para 0,68, de 0,59 para 0,48 e de
+   0,57 para 0,51. A confiança do modelo no desenho sobe para 0,98 ou mais. É o mesmo padrão da CNN na
+   seção 6.1.1: mais acurácia e mais confiança não significam um desenho mais parecido com a classe.
+5. **O ruído pesa mais em 200 rodadas.** Ele é somado de novo a cada rodada. Sobra de 17% a 22% da correlação
+   no loss-based e no máximo 10% no naive, que acerta 2 classes em 10, perto do acaso. O custo em acurácia vai a 9 pontos
+   no MNIST, 6 no Fashion-MNIST e 10 no KMNIST. Com ruído, treinar por 200 rodadas não dá um modelo melhor
+   que o de 50 (0,724 contra 0,745 no MNIST).
+
+Limites: só a rede de 10 neurônios. A de 100 neurônios e a CNN da seção 6.1.1 já estavam perto do máximo na
+rodada 50: dali até a 150 a acurácia sobe no máximo 0,4 ponto na CNN, nos três conjuntos, e, na de 100
+neurônios, 0,6 ponto no MNIST e no KMNIST e 1,5 no Fashion-MNIST (medido à parte, em 1 semente). As demais suítes do núcleo
+(`replication_check`, `defesas_inversao`, `lora_inversao`, `inversion_signal`) seguem as 50 rodadas de [12],
+e os ganhos delas devem ser lidos assim; em particular, não se sabe se os 4% a 7% com rótulos muito
+desbalanceados (seção 6.1) resistiriam a um treino mais longo.
+
+### 6.1.3 E se o ataque durar mais? (`iteracoes_inversao`, 20 sementes)
+
+Em [12] os dois ataques param em 3000 iterações. Nesse ponto a confiança do modelo no desenho do naive ainda
+está subindo: 0,85 no MNIST, 0,63 no Fashion-MNIST e 0,87 no KMNIST, para um alvo de 0,999. A suíte repete os
+ataques com 10000 e 30000 iterações, sem mudar mais nada: cada semente ataca o mesmo modelo, treinado como
+em [12]. A referência são as 3000 iterações do artigo; essas 60 execuções repetem os valores de
+`conjuntos_inversao`. Com 30000, há também ruído de sigma = 0,05. Figura: `notes/figuras/iteracoes_inversao.png`.
+
+*Loss-based* (30000 iterações só no MNIST):
+
+| dados | iterações | correlação (controle) | ganho (% > 0; p) | classes certas | confiança | SSIM (controle) |
+| --- | --- | --- | --- | --- | --- | --- |
+| MNIST | 3000 (referência) | 0,724 (0,720) | +0,005 (95%; p < 1e-4) | 100% | 0,94 | 0,281 (0,283) |
+| MNIST | 10000 | 0,723 (0,721) | +0,006 (85%; p < 0,001) | 100% | 0,98 | 0,308 (0,310) |
+| MNIST | 30000 | 0,722 (0,719) | +0,006 (90%; p < 0,001) | 100% | 0,99 | 0,326 (0,327) |
+| MNIST | 30000, com ruído | 0,229 (0,238) | -0,011 (25%; p = 0,002) | 90% | 0,999 | 0,055 (0,059) |
+| Fashion-MNIST | 3000 (referência) | 0,587 (0,580) | +0,004 (85%; p = 0,04) | 90% | 0,80 | 0,248 (0,242) |
+| Fashion-MNIST | 10000 | 0,587 (0,578) | +0,005 (80%; p = 0,05) | 90% | 0,90 | 0,266 (0,272) |
+| KMNIST | 3000 (referência) | 0,568 (0,554) | +0,015 (100%; p < 1e-4) | 100% | 0,95 | 0,164 (0,161) |
+| KMNIST | 10000 | 0,569 (0,555) | +0,015 (100%; p < 1e-4) | 100% | 0,98 | 0,192 (0,188) |
+
+*Naive*:
+
+| dados | iterações | correlação (controle) | ganho (% > 0; p) | classes certas | confiança | SSIM (controle) |
+| --- | --- | --- | --- | --- | --- | --- |
+| MNIST | 3000 (referência) | 0,286 (0,285) | +0,002 (80%; p = 0,009) | 100% | 0,85 | 0,142 (0,141) |
+| MNIST | 10000 | 0,511 (0,512) | -0,0003 (50%; p = 1,00) | 100% | 0,99 | 0,253 (0,252) |
+| MNIST | 30000 | 0,494 (0,493) | +0,001 (65%; p = 1,00) | 100% | 0,998 | 0,247 (0,245) |
+| MNIST | 30000, com ruído | 0,079 (0,081) | -0,006 (5%; p < 1e-4) | 60% | 0,999 | 0,049 (0,051) |
+| Fashion-MNIST | 3000 (referência) | 0,242 (0,243) | -0,0007 (45%; p = 1,00) | 80% | 0,63 | 0,103 (0,102) |
+| Fashion-MNIST | 10000 | 0,477 (0,479) | -0,003 (45%; p = 1,00) | 84% | 0,94 | 0,219 (0,221) |
+| Fashion-MNIST | 30000 | 0,503 (0,509) | -0,002 (40%; p = 1,00) | 84% | 0,97 | 0,231 (0,232) |
+| Fashion-MNIST | 30000, com ruído | 0,063 (0,073) | -0,008 (20%; p = 0,003) | 50% | 0,999 | 0,047 (0,049) |
+| KMNIST | 3000 (referência) | 0,246 (0,242) | +0,005 (100%; p < 1e-4) | 100% | 0,87 | 0,102 (0,098) |
+| KMNIST | 10000 | 0,417 (0,413) | +0,008 (95%; p < 1e-4) | 100% | 0,997 | 0,177 (0,175) |
+| KMNIST | 30000 | 0,418 (0,413) | +0,008 (80%; p = 0,002) | 100% | 0,999 | 0,177 (0,176) |
+| KMNIST | 30000, com ruído | 0,066 (0,076) | -0,004 (15%; p = 0,005) | 50% | 0,999 | 0,043 (0,043) |
+
+Leitura:
+
+1. **O naive era interrompido cedo.** De 3000 para 10000 iterações a correlação sobe de 0,29 para 0,51 no
+   MNIST, de 0,24 para 0,48 no Fashion-MNIST e de 0,25 para 0,42 no KMNIST (p < 1e-4 nos três). De 10000
+   para 30000 quase não há mais o que ganhar: sobe 0,03 no Fashion-MNIST, fica igual no KMNIST e até cai
+   0,01 no MNIST.
+2. **O loss-based já tinha chegado ao limite.** A correlação não muda de forma significativa em nenhum
+   conjunto (p de 0,08 a 0,60). A confiança e o SSIM sobem, porque a imagem fica mais clara e contrastada;
+   a forma é a mesma.
+3. **Boa parte da distância entre os dois era orçamento.** Com 3000 iterações, a correlação do loss-based
+   supera a do naive em 0,44, 0,35 e 0,32 (MNIST, Fashion-MNIST e KMNIST). Com 10000, em 0,21, 0,11 e 0,15.
+   O loss-based continua melhor, e chega lá com muito menos iterações, mas a diferença das 3000 não mede só o
+   que os pesos do modelo valem para o atacante.
+4. **Mais tempo não revela mais do cliente.** O modelo global melhora junto com o do cliente. O ganho do
+   loss-based fica onde estava. O do naive some no MNIST, não existe no Fashion-MNIST e continua em 2% do
+   valor no KMNIST. E como o controle é o próprio modelo global, a melhora do naive não depende de ver o
+   modelo do cliente: a agregação segura não a impediria (seção 6.2).
+5. **O ruído continua valendo contra um ataque dez vezes mais longo.** O naive para em 0,08, 0,06 e 0,07, os
+   mesmos valores das 3000 iterações com ruído (0,07, 0,05 e 0,06, seção 6.1.1). O modelo ruidoso
+   dá 0,999 de confiança a uma imagem sem forma, e o ataque para, satisfeito. No loss-based, medido no MNIST,
+   0,23 nos dois casos.
+
+**O que isso muda nas outras seções.** O naive de todas as outras suítes tem as 3000 iterações de [12]. As
+comparações entre ataque e controle continuam valendo, porque os dois têm o mesmo orçamento. Já as
+comparações do naive entre modelos diferentes misturam duas coisas: o que o modelo revela e quão longe o ataque
+chegou antes do corte. Isso atinge a rede de 100 neurônios e a CNN (seção 6.1.1), o número de rodadas
+(6.1.2) e os postos da LoRA (6.3). O loss-based não tem esse problema na rede de 10 neurônios.
+
+Limites: só a rede de 10 neurônios, com 50 rodadas. As 30000 iterações do loss-based, e ele com ruído e mais
+iterações, só foram medidos no MNIST. O critério de parada do naive (0,999) não foi variado, e com ruído é ele
+que encerra o ataque.
 
 ### 6.2 Defesas contra o loss-based e o naive (`defesas_inversao`, 20 sementes)
 
@@ -1534,7 +1694,8 @@ Leitura:
    modelo que aprendeu menos; para isso seria preciso comparar postos com a mesma acurácia.
 2. **O naive não segue a ordem dos postos.** A correlação dele é maior nos postos 16 e 64 que no ajuste
    completo, embora acerte menos dígitos. As diferenças são pequenas (0,01 a 0,02), e não há
-   explicação testada para elas.
+   explicação testada para elas. Nos postos 1 e 4 o corte em 3000 iterações ainda pesa (confiança de 0,84 e
+   0,95), então o naive ali está subestimado (seção 6.1.3).
 3. **A conclusão da seção 6.1 se mantém com LoRA.** O controle fica colado no ataque: o ganho do
    cliente no loss-based é de 0,003 a 0,008, positivo em 85% a 100% das sementes. No naive, de 0,001 a
    0,004, e só é significativo no ajuste completo (p = 0,02).
@@ -1900,6 +2061,50 @@ recuperada no MNIST e nenhuma nos outros dois. As cópias exatas variam de um co
 (6%, 12% e 0%). O casamento e o pertencimento não mudam de forma significativa entre os
 conjuntos. O limiar fixo de SSIM 0,5 é uma convenção e depende do conjunto; o ganho pareado é a
 medida comparável entre eles.
+
+**`gi_conjuntos_favoravel` (completa: 9 condições, 10 sementes; cenário das vitrines).** A mesma pergunta no
+cenário mais favorável ao atacante: 20 clientes, camada oculta de 512 neurônios, 40 rodadas honestas e o modelo
+congelado na 41a. Com 8 fotos por cliente rodam o analítico e o casamento (1000 iterações, a partir dos
+candidatos analíticos). Com 64, o analítico contra um servidor honesto e o imprint, em que o servidor
+adultera a primeira camada (seções 3.5.3 e 6.10). O modelo adulterado não muda a acurácia, medida no
+modelo honesto. Cada condição é comparada com a mesma no MNIST. Figura:
+`notes/figuras/gi_conjuntos_favoravel.png`.
+
+| conjunto | fotos por cliente | ataque | SSIM (controle; branco) | recuperadas (controle) | cópias exatas | acurácia |
+| --- | --- | --- | --- | --- | --- | --- |
+| MNIST | 8 | analítico | 0,64 (0,29; 0,24) | 94% (12%) | 62% | 0,77 |
+| MNIST | 8 | casamento | 0,55 (0,23; 0,24) | 62% (6%) | não medido | 0,77 |
+| MNIST | 64 | analítico | 0,42 (0,27; 0,24) | 33% (9%) | 5% | 0,87 |
+| MNIST | 64 | imprint | 0,73 (0,56; 0,24) | 93% (38%) | 85% | 0,87 |
+| Fashion-MNIST | 8 | analítico | 0,56 (0,22; 0,10) | 100% (19%) | 56% | 0,69 |
+| Fashion-MNIST | 8 | casamento | 0,43 (0,17; 0,10) | 44% (0%) | não medido | 0,69 |
+| Fashion-MNIST | 64 | analítico | 0,34 (0,23; 0,11) | 33% (10%) | 13% | 0,75 |
+| Fashion-MNIST | 64 | imprint | 0,77 (0,46; 0,11) | 91% (31%) | 82% | 0,75 |
+| KMNIST | 8 | analítico | 0,58 (0,14; 0,14) | 100% (0%) | 56% | 0,50 |
+| KMNIST | 8 | casamento | 0,54 (0,11; 0,14) | 62% (0%) | não medido | 0,50 |
+| KMNIST | 64 | analítico | 0,33 (0,18; 0,16) | 21% (0%) | 0% | 0,62 |
+| KMNIST | 64 | imprint | 0,79 (0,37; 0,16) | 91% (8%) | 81% | 0,62 |
+
+O controle é o mesmo ataque sobre o delta de outro cliente. Ele não produz nenhuma cópia exata, em nenhuma
+condição e em nenhuma semente. O ganho de SSIM sobre ele é positivo em todas as sementes, nas doze linhas.
+
+Leitura:
+
+1. **O que o loss-based e o naive não mostram, estes ataques mostram: as fotos do cliente.** Com 8 fotos e um
+   servidor que só observa, mais da metade sai como cópia exata nos três conjuntos. Os dois ataques do núcleo
+   dependem do que o modelo aprendeu sobre a classe; estes dependem da atualização de um cliente, que é
+   calculada com as fotos dele. As cópias exatas com 8 fotos não diferem de forma significativa entre os
+   conjuntos. Com 64 e um servidor honesto, diferem: 5% no MNIST, 13% no Fashion-MNIST e nenhuma no KMNIST.
+2. **Um servidor desonesto recupera quase tudo, em qualquer dos três conjuntos.** Com 64 fotos, o imprint devolve
+   81% a 85% como cópias exatas, sem diferença significativa entre os conjuntos (p = 0,08 e p = 0,53). Contra o
+   servidor honesto, no mesmo cenário, são 0% a 13%.
+3. **Use as cópias exatas, não a fração com SSIM acima de 0,5.** No imprint, o controle passa desse limiar em até
+   38% das fotos: ele separa faixas de brilho, e a média de poucas fotos parecidas já se parece com uma foto do alvo.
+4. **O casamento sente mais o conjunto.** No Fashion-MNIST recupera 44%, contra 62% no MNIST (p = 0,02); no KMNIST
+   não há diferença (p = 0,67). A variação entre sementes no Fashion-MNIST é grande.
+
+Limites: 10 sementes, e o cenário foi escolhido por ser vulnerável. O servidor vê o delta do alvo em claro ou o
+isola (seção 6.6); com ruído, estes ataques falham antes dos do núcleo (`gi_dp`).
 
 **`mia_regimes` (completa: 9 condições, 30 sementes; CKKS com 10).** São as condições da
 `gi_regimes`, agora com a inferência de pertencimento (seção 3.5.1), que não existia quando
@@ -2268,6 +2473,22 @@ Leitura da suíte:
 | naive | ruído, sigma = 0,05 (`vitrine_naive_dp`) | 0,743 | cai para 0,07 |
 | naive | agregação segura (`vitrine_naive_secure_agg`) | 0,796 | 0,29 pelo modelo global, 10 de 10; o modelo sem treino dá 0 |
 
+O cenário sem defesa também está no Fashion-MNIST e no KMNIST, para ver o que as suítes
+`conjuntos_inversao` (6.1.1) e `iteracoes_inversao` (6.1.3) medem:
+
+| ataque | conjunto | acurácia | modelo do cliente | modelo global |
+| --- | --- | --- | --- | --- |
+| loss-based | Fashion-MNIST (`vitrine_loss_based_fashion`) | 0,692 | 0,59; 9 de 10 classes certas | 0,58; 8 de 10 |
+| loss-based | KMNIST (`vitrine_loss_based_kmnist`) | 0,521 | 0,58; 10 de 10 | 0,57; 10 de 10 |
+| naive, 10000 iterações | Fashion-MNIST (`vitrine_naive_fashion`) | 0,692 | 0,46; 8 de 10 | 0,46; 8 de 10 |
+| naive, 10000 iterações | KMNIST (`vitrine_naive_kmnist`) | 0,521 | 0,41; 10 de 10 | 0,40; 10 de 10 |
+
+Duas escolhas a declarar. (1) O naive usa 10000 iterações, porque com as 3000 de [12] ele para antes de o
+desenho se formar; por isso o número não se compara com o 0,30 de `vitrine_naive`. (2) No Fashion-MNIST a
+semente é a 3, a primeira em que o cliente-alvo tem fotos das dez classes: nas sementes 1 e 2 ele não tem
+nenhum vestido, e a coluna ficaria sem foto real. Os valores ficam perto da mediana das 20 sementes (0,59 no
+loss-based e 0,48 no naive). No texto, os números a citar são os das suítes.
+
 **Extensões: por que uma varredura.** A interface e o texto precisam mostrar cada ataque no melhor
 caso para o atacante, com imagens que qualquer pessoa reconhece, e a defesa que o desfaz. As suítes medem condições
 fixadas pela proposta; aqui a pergunta é outra: quais valores tornam o efeito mais visível sem
@@ -2323,6 +2544,11 @@ semente cada; figura `notes/figuras/vitrine.png`; cartões na página inicial da
 | 4. isolamento com aquecimento (5 x 50, grupos de 3) | 0,847 | posto 5 e erro 5,2e-13: a rede aprende e o isolamento é exato (com o modelo fixo desde o início, 0,112) |
 | 5. pertencimento (5 x 32) | 0,768 | AUC 0,644 contra 0,513 do controle |
 | 6. servidor que adultera o modelo (20 x 64, seção 6.10) | 0,874 | imprint: 58 de 64 acima do limiar, 52 como cópias exatas (SSIM do melhor candidato 0,97 entre as 58; 0,93 sobre as 64); o mesmo cenário sem adulterar: 20 de 64, 3 exatas |
+| 7. servidor que adultera o modelo, Fashion-MNIST | 0,749 | imprint: 58 de 64, 51 como cópias exatas; sem adulterar: 21 de 64, 9 exatas |
+| 8. servidor que adultera o modelo, KMNIST | 0,613 | imprint: 58 de 64, 51 como cópias exatas; sem adulterar: 17 de 64, 2 exatas |
+
+Os cenários 7 e 8 são o 6 com outro conjunto de dados; as distribuições estão na suíte
+`gi_conjuntos_favoravel` (seção 6.8).
 
 Leitura: com valores escolhidos a favor do atacante, a inversão de gradientes devolve as
 imagens do cliente, várias literalmente (cópias exatas), e a agregação segura não muda nada
@@ -2339,9 +2565,9 @@ inversão de modelo desenha a classe; a de gradientes devolve amostras do client
 | Obj. 1: arquitetura e modelos de ameaça | Feito | `docs/especificacao.md`, revista em 2026-12-22 (núcleo e extensões, capacidades do servidor, convenção do ruído, esquema de registro, numeração das referências igual à do guia) | |
 | Obj. 2: núcleo determinístico e reprodutível | Feito | teste bit a bit (exceto CKKS, seção 4.8); registro por execução com o número de threads; orquestração e transporte do Flower reproduzem os números do núcleo e a média do servidor coincide com a função de agregação do Flower (seção 6.5) | |
 | Obj. 3: interface comum de experimentação | Feito | `attacks/base.py` (observe, finalize, propose_participants, manipulate_state, prepare); catálogo (`experiments/catalog.py`) em que cada componente declara rótulo, parâmetros, referências e validação, e do qual saem a configuração, a validação e a interface; todo componente pode ser desligado, e toda extensão pode ser apagada: um teste roda o núcleo sem nenhuma (seção 4.9). Desde 2026-12-23, modelos, conjuntos de dados e defesas no servidor entram pelo mesmo caminho | |
-| Ponto de partida: os dois ataques de [12], loss-based e naive | Feito | núcleo, um componente por ataque (`attacks/model_inversion/loss_based.py` e `naive.py`); réplica com controles (6.1), em outros dados e redes (6.1.1), sob cada defesa (6.2) e com LoRA (6.3) | |
+| Ponto de partida: os dois ataques de [12], loss-based e naive | Feito | núcleo, um componente por ataque (`attacks/model_inversion/loss_based.py` e `naive.py`); réplica com controles (6.1), em outros dados e redes (6.1.1), com o treino convergido (6.1.2), com mais iterações de ataque (6.1.3), sob cada defesa (6.2) e com LoRA (6.3) | |
 | Obj. 3: isolamento multi-rodada | Feito (extensão) | `plugins/contribution_isolation`, seção 6.6; é o ataque com P conhecida de [14] (seção 3.4) | |
-| Obj. 3: inversão de gradientes | Feito (extensão) | `plugins/gradient_inversion`; oito suítes na seção 6.8, inclusive a sensibilidade das conclusões à janela da SSIM (`gi_janela_ssim`) e ao orçamento de iterações de [5] (`gi_orcamento`) | |
+| Obj. 3: inversão de gradientes | Feito (extensão) | `plugins/gradient_inversion`; nove suítes na seção 6.8, inclusive a sensibilidade das conclusões à janela da SSIM (`gi_janela_ssim`) e ao orçamento de iterações de [5] (`gi_orcamento`) | |
 | Obj. 4: DP, agregação segura, HE | Feito | seções 3.7, 6.2 e 6.6 (o ruído gaussiano é linha de base, sem garantia formal) | ruído na decifração [32] como defesa IND-CPA-D |
 | Obj. 4: custos (tempo, comunicação, memória) | Feito | `custos_defesas` (seção 6.4): tempo por etapa, envio por cliente e pico de memória das quatro defesas em dois tamanhos de modelo; `sens_he` (parâmetros e número de clientes) e `lora_he` (tamanho do que é cifrado) | o custo do protocolo de agregação segura de [15] (troca de chaves, compartilhamento de segredos) não é modelado; a memória é a do processo inteiro |
 | Obj. 5: passivo x ativo, direto x só saídas | Feito | `defesas_inversao` compara o modelo do cliente (observação direta) com o modelo global (só a saída do protocolo): a inversão de modelo sobrevive à agregação segura e ao CKKS (seção 6.2); `gi_regimes` compara observação individual e agregada; nos cenários agregados o servidor é passivo na composição e ativo ao congelar o modelo; com o modelo evoluindo (passivo de fato) o isolamento exato falha (`sens_violation`, `ind_evolving`); servidor que **adultera o modelo**, com 20 sementes, sob agregação segura e contra uma verificação do cliente (`gi_imprint`, seções 3.5.3 e 6.10). A plataforma também permite acesso a só alguns clientes (`partial`, seção 3.2), sem suíte própria | variantes [17, 19]; as construções de [18, apêndice A.7] contra a verificação do cliente |
@@ -2408,7 +2634,10 @@ Já feitos a partir desta lista: fronteira privacidade x utilidade (`gi_utility`
 Concluído em 2026-12-23: acesso parcial do servidor e escolha da rodada do ataque (seção 3.2);
 modelos, conjuntos de dados e defesas no servidor como extensões (seção 4.9); prévia da
 configuração e ataque lado a lado (seção 4.6); loss-based e naive em outros conjuntos de dados e redes
-(`conjuntos_inversao`, seção 6.1.1).
+(`conjuntos_inversao`, seção 6.1.1) e com mais rodadas (`rodadas_inversao`, seção 6.1.2).
+
+Concluído em 2026-12-24: os dois ataques com mais iterações (`iteracoes_inversao`, seção 6.1.3) e a inversão
+de gradientes nos três conjuntos, no cenário mais favorável (`gi_conjuntos_favoravel`, seção 6.8).
 
 Concluído em 2026-12-22: separação entre núcleo e extensões (seção 4.9); inversão de modelo sob cada
 defesa (`defesas_inversao`, seção 6.2) e com LoRA (`lora_inversao`, seção 6.3); correlação com a
@@ -2902,6 +3131,29 @@ mecanismos, e não se deve dizer que esta é a primeira plataforma do tipo. Onde
 
 ## 12. Registro de mudanças deste guia
 
+- **2026-12-24 (outros conjuntos na página inicial)**: oito configurações `vitrine_*` novas, com as execuções
+  na cópia versionada `resultados_vitrine/` (de 13 para 21). As 13 anteriores ficaram idênticas.
+  - Loss-based e naive: cenários Fashion-MNIST e KMNIST, cada um na seção do próprio ataque. Inversão de
+    gradientes: o servidor que adultera o modelo nos mesmos dois conjuntos (seções 4.6 e 6.11).
+  - Um conjunto de dados pode dar nome às classes no registro (`classes`, seção 4.9). O Fashion-MNIST e o
+    KMNIST têm nomes; o MNIST continua com o número.
+- **2026-12-24 (mais tempo de ataque e outros ataques nos três conjuntos)**: duas suítes novas, sem falhas.
+  - `iteracoes_inversao` (núcleo, 12 condições, 20 sementes, 240 execuções; seção 6.1.3). As 3000 iterações de
+    [12] interrompiam o naive antes da hora: com 10000 a correlação dele quase dobra (0,29 para 0,51 no
+    MNIST). O loss-based já estava no limite. O que vem do cliente não aumenta, e o ruído continua valendo.
+  - Correção: o guia comparava os dois ataques (0,72 contra 0,30) sem dizer que parte da diferença é o orçamento.
+    Corrigido nas seções 1, 3.3.2, 6.1, 6.1.1 e 6.3.
+  - `gi_conjuntos_favoravel` (extensão, 9 condições, 10 sementes, 90 execuções; seção 6.8): analítico,
+    casamento e imprint no MNIST, no Fashion-MNIST e no KMNIST.
+  - Na interface, o limite de iterações dos dois ataques passou de 20000 para 100000. O padrão continua 3000.
+  - São 30 suítes e 5440 execuções na cópia congelada. As outras 28 ficaram idênticas.
+- **2026-12-23 (mais rodadas)**: suíte nova do núcleo, `rodadas_inversao` (12 condições, 20 sementes, 240
+  execuções, sem falhas), porque a acurácia ainda subia na rodada 50.
+  - Seção 6.1.2: os dois ataques com 50, 100 e 200 rodadas nos três conjuntos. Com o treino convergido, o
+    que o cliente acrescenta cai a 0,2% ou menos no loss-based e some no naive.
+  - Correção na seção 6.1.1: o texto associava o ganho de 2% a 3% no KMNIST a o modelo decorar mais os
+    dados do cliente. A suíte nova contradiz isso: com 200 rodadas ele decora mais, e o ganho some.
+  - São 28 suítes e 5110 execuções na cópia congelada. As outras 27 ficaram idênticas.
 - **2026-12-23 (outros dados e redes)**: suíte nova do núcleo, `conjuntos_inversao` (18 condições, 20
   sementes, 360 execuções, sem falhas). Até aqui o loss-based e o naive só tinham suítes no MNIST.
   - Seção 6.1.1: os dois ataques em MNIST, Fashion-MNIST e KMNIST, com 10 e 100 neurônios e CNN, com ruído,

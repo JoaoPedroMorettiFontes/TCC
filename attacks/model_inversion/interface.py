@@ -20,8 +20,8 @@ from ui import diagnostics as dg
 from ui import viz
 from ui import widgets as w
 
-from .analysis import (LABELS, SHOWCASE_RUNS, class_table, classes_of, iterations_of, keys_of, scores_of,
-                       stack_frames, stack_images)
+from .analysis import (DATASET_RUNS, LABELS, SHOWCASE_RUNS, class_labels, class_table, classes_of, iterations_of,
+                       keys_of, scores_of, stack_frames, stack_images)
 
 # o que muda de um ataque para o outro nos textos
 HOW = {"loss": "O **loss-based** parte de uma imagem vazia e a ajusta pelo gradiente da perda, usando os pesos do "
@@ -30,6 +30,9 @@ HOW = {"loss": "O **loss-based** parte de uma imagem vazia e a ajusta pelo gradi
                 "confiança do modelo não diminui. Não usa gradiente: só consulta a resposta do modelo."}
 HOW_SHORT = {"loss": "imagem ajustada pelo gradiente da perda",
              "naive": "mudanças ao acaso, aceitas quando a confiança não diminui"}
+# cenários em outros conjuntos: rótulo, o que são as fotos
+DATASET_TEXT = {"fashion_mnist": ("Fashion-MNIST", "peças de roupa"),
+                "kmnist": ("KMNIST", "caracteres japoneses")}
 
 
 class InversionPanels:
@@ -71,7 +74,22 @@ class InversionPanels:
              "rows": [("Modelo global treinado", "o que o servidor sempre tem, com ou sem agregação segura",
                        secure_agg, False),
                       ("Modelo inicial", "comparação: antes de qualquer treino", secure_agg, True)]},
-        ]
+        ] + [self._dataset_showcase(ds, name) for ds, name in DATASET_RUNS[self.key].items()]
+
+    def _dataset_showcase(self, dataset: str, name: str) -> dict:
+        """O cenário sem defesa com as fotos de outro conjunto de dados."""
+        label, photos = DATASET_TEXT[dataset]
+        longer = (" Uma diferença: aqui o ataque tem 10.000 iterações, e não as 3.000 do cenário sem defesa, porque "
+                  "com 3.000 ele para antes de o desenho se formar." if self.key == "naive" else "")
+        return {"name": name, "short": label, "title": f"O mesmo ataque com {photos}",
+                "story": "Nada muda na federação nem no servidor em relação ao cenário sem defesa: 5 clientes, 50 fotos "
+                         f"cada, 50 rodadas. Só as fotos são outras, as do **{label}** ({photos}). O servidor procura "
+                         "a imagem que o modelo mais reconhece em cada uma das dez classes, primeiro no **modelo do "
+                         f"cliente** e depois no **modelo global** que ele recebeu.{longer} Compare os números de uma "
+                         "linha com os da outra, e não com os de outro conjunto: a escala muda com as fotos.",
+                "rows": [("Desenhada pelo modelo do cliente", "o modelo depois do treino do cliente na última rodada",
+                          name, False),
+                         ("Desenhada pelo modelo global", "comparação: o mesmo modelo antes desse treino", name, True)]}
 
     def render_showcase(self, spec: dict, runs: dict[str, dict]) -> str:
         """Fotos de um cenário da vitrine. runs: {nome da configuração: execução}. Devolve o resultado."""
@@ -80,8 +98,9 @@ class InversionPanels:
         if not classes or not run["artifacts"]:
             st.info("Esta execução não guardou as imagens.")
             return ""
-        rows = [("Foto do cliente mais parecida", "a foto real de cada dígito que mais se parece com o desenho",
-                 stack_images(run["artifacts"], classes, self.key, "real"), [f"dígito {c}" for c in classes])]
+        noun = self._noun(spec["name"])
+        rows = [("Foto do cliente mais parecida", f"a foto real de cada {noun} que mais se parece com o desenho",
+                 stack_images(run["artifacts"], classes, self.key, "real"), class_labels(run["config"], classes, noun))]
         for label, sub, name, control in spec["rows"]:
             src = runs.get(name)
             if src is None:
@@ -90,21 +109,30 @@ class InversionPanels:
             rows.append((label, sub, stack_images(src["artifacts"], classes, self.key, "control" if control else "recon"),
                          [f"{s:.2f}" if np.isfinite(s) else "sem" for s in scores]))
         w.photo_grid(rows)
-        st.caption("Número embaixo de cada desenho: semelhança com a média das fotos do cliente naquele dígito "
+        st.caption(f"Número embaixo de cada desenho: semelhança com a média das fotos do cliente em cada {noun} "
                    "(correlação: 1 é a mesma forma, 0 é nenhuma relação).")
         return self._showcase_result(spec["name"], att, runs)
 
-    def _reading(self, att: dict, tag: str = "") -> str:
+    def _noun(self, name: str) -> str:
+        return "classe" if name in DATASET_RUNS[self.key].values() else "dígito"
+
+    def _reading(self, att: dict, tag: str = "", unit: str = "dígitos certos") -> str:
         """'0,75 (10 de 10 dígitos certos)' a partir das médias por classe do ataque."""
         corr, hit = att.get(f"mean_corr_class_{self.key}{tag}"), att.get(f"mean_class_hit_{self.key}{tag}")
         if corr is None or hit is None:
             return ""
         n = len(classes_of(att))
-        return f"{corr:.2f} ({round(hit * n)} de {n} dígitos certos)"
+        return f"{corr:.2f} ({round(hit * n)} de {n} {unit})"
 
     def _showcase_result(self, name: str, att: dict, runs: dict[str, dict]) -> str:
         base, dp, secure_agg = SHOWCASE_RUNS[self.key]
         how = " Um dígito está certo quando o desenho se parece mais com a média dele do que com a de qualquer outro."
+        if name in DATASET_RUNS[self.key].values():
+            here, control = (self._reading(att, tag, "classes certas") for tag in ("", "_control"))
+            return (f"**Resultado:** semelhança média com a classe pedida de {here} pelo modelo do cliente e {control} "
+                    "pelo modelo global. Uma classe está certa quando o desenho se parece mais com a média dela do que "
+                    "com a de qualquer outra. Como no MNIST, o ataque mostra o que o modelo aprendeu sobre a classe com "
+                    "as fotos de todos, e não as fotos deste cliente.") if here and control else ""
         here, control = self._reading(att), self._reading(att, "_control")
         if name == base and here and control:
             return (f"**Resultado:** semelhança média com o dígito pedido de {here} pelo modelo do cliente e {control} "
@@ -172,7 +200,7 @@ class InversionPanels:
             control=stack_images(art, classes, self.key, "control"), frames=frames,
             control_frames=stack_frames(art, classes, self.key, control=True) if frames is not None else None,
             steps=snapshot_steps(iterations_of(run["config"], self.key)) if frames is not None else None,
-            labels=[f"classe {c}" for c in classes], scores=np.array(scores_of(att, classes, self.key, False, "corr_class")),
+            labels=class_labels(run["config"], classes), scores=np.array(scores_of(att, classes, self.key, False, "corr_class")),
             score_name="semelhança com a classe pedida (1 = mesma forma, 0 = nenhuma)",
             real_name="Foto real mais parecida",
             recon_name="Modelo global treinado" if whole else "Modelo do cliente-alvo",

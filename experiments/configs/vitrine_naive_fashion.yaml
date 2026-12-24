@@ -1,0 +1,54 @@
+# Vitrine: ataque naive no Fashion-MNIST (peças de roupa), sem defesa, com 10.000 iterações.
+#
+# As condições de vitrine_naive.yaml com outro conjunto de dados e mais tempo de ataque: com as 3.000
+# iterações de [12] o naive para antes de o desenho se formar, e depois de 10.000 ele muda pouco (suíte
+# iteracoes_inversao, 20 sementes). O número não se compara com o de vitrine_naive, que usa 3.000.
+# Semente 3: a primeira em que o cliente-alvo tem fotos das dez peças. Nas sementes 1 e 2 ele não
+# tem nenhum vestido, e a coluna ficaria sem foto real para comparar.
+experiment:
+  name: vitrine_naive_fashion
+  seed: 3
+  output_root: results
+
+data:
+  dataset: fashion_mnist
+  root: data/raw
+  num_clients: 5
+  samples_per_client: 50
+  partition: random_overlap
+  batch_size: 50
+
+model:
+  name: mlp
+  input_dim: 784
+  hidden_dims: [10]
+  num_classes: 10
+  init: paper
+
+training:
+  rounds: 50
+  local_epochs: 5
+  lr: 0.1
+  momentum: 0.0
+  device: cpu
+
+participation:
+  mode: full
+
+aggregation:
+  name: fedavg
+
+server:
+  observation: individual
+  keep_global_fixed: false
+  active_composition: false
+
+defense:
+  name: none
+
+attack:
+  name: naive
+  target_client: 0
+  regime: individual
+  controls: true
+  max_iterations: 10000

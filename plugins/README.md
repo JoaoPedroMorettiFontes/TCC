@@ -288,6 +288,9 @@ def build(params, ctx):
     return *gera(2000), *gera(500)
 ```
 
+Com `classes=("faixa 1", "faixa 2", ...)` no registro, os desenhos do loss-based e do naive aparecem com o nome da classe no
+lugar de "classe 0", "classe 1".
+
 ## Parâmetros
 
 `Param(chave, rótulo, tipo, padrão, ...)`. Tipos: `int`, `float`, `bool`, `choice`,

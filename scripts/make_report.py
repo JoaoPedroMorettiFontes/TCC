@@ -45,6 +45,8 @@ TABLE_METRICS = {
     "defesas_inversao": _INVERSION + ["eff_upload_bytes_per_client", "wall_time_s"],
     "lora_inversao": _INVERSION + ["eff_upload_bytes_per_client"],
     "conjuntos_inversao": _INVERSION + ["mean_confidence_loss", "mean_confidence_naive"],
+    "rodadas_inversao": _INVERSION + ["mean_confidence_loss", "mean_confidence_naive", "target_client_accuracy"],
+    "iteracoes_inversao": _INVERSION + ["mean_confidence_loss", "mean_confidence_naive"],
     "inversion_regimes": ["mean_ssim_loss", "mean_ssim_loss_control", "gain_ssim_loss",
                           "gain_psnr_loss", "mean_ssim_naive", "mean_ssim_naive_control", "gain_ssim_naive",
                           "recovery_rel_l2_post", "P_rank"],
@@ -73,6 +75,10 @@ TABLE_METRICS = {
     "gi_datasets": ["analytic_ssim", "analytic_ssim_control", "analytic_recovered_frac",
                     "matching_ssim", "matching_ssim_control", "matching_recovered_frac",
                     "blank_ssim", "final_accuracy", "mia_auc"],
+    "gi_conjuntos_favoravel": ["analytic_ssim", "analytic_ssim_control", "analytic_recovered_frac",
+                               "analytic_exact_frac", "matching_ssim", "matching_recovered_frac",
+                               "imprint_ssim", "imprint_ssim_control", "imprint_recovered_frac",
+                               "imprint_exact_frac", "blank_ssim", "blank_recovered_frac", "final_accuracy"],
     "gi_utility": ["final_accuracy", "target_client_accuracy", "analytic_ssim",
                    "analytic_recovered_frac", "matching_ssim", "mia_auc", "gain_mia_auc"],
     "mia_regimes": ["mia_auc", "mia_auc_control", "gain_mia_auc", "mia_advantage",
@@ -270,16 +276,23 @@ DATASETS = (("mnist", "MNIST"), ("fashion_mnist", "Fashion-MNIST"), ("kmnist", "
 VARIANTS = (("mlp10", "10\nneurônios"), ("mlp100", "100\nneurônios"), ("cnn", "CNN"),
             ("mlp10_dp", "10 neur.\n+ ruído"), ("mlp100_dp", "100 neur.\n+ ruído"),
             ("mlp10_forte", "10 neur.\nloss-based\nmais forte"))
+ROUNDS = (("r50", "50 rodadas\n(como em [12])"), ("r100", "100\nrodadas"), ("r200", "200\nrodadas"),
+          ("r200_dp", "200 rodadas\n+ ruído"))
+
+ITERATIONS = (("it3000", "3000\niterações\n(como em [12])"), ("it10000", "10000"), ("it30000", "30000"),
+              ("it30000_dp", "30000\n+ ruído"))
 
 
-def fig_datasets(df, out):
-    """Uma coluna por conjunto; linhas: correlação do loss-based, do naive (com controle) e acurácia."""
-    fig, axes = plt.subplots(3, len(DATASETS), figsize=(15, 9), sharex=True, sharey="row")
-    x = np.arange(len(VARIANTS))
+def fig_datasets(df, out, variants, name, gain=False):
+    """Uma coluna por conjunto; linhas: correlação do loss-based, do naive (com controle), o ganho dos dois
+    sobre o controle (opcional) e a acurácia."""
+    rows = 4 if gain else 3
+    fig, axes = plt.subplots(rows, len(DATASETS), figsize=(15, 3 * rows), sharex=True, sharey="row")
+    x = np.arange(len(variants))
 
     def points(ax, ds, col, shift, **style):
         stats = [_med_iqr(df, f"{ds}_{v}", col) if df.loc[df["condition"] == f"{ds}_{v}", col].notna().any()
-                 else (np.nan, 0.0, 0.0) for v, _ in VARIANTS]
+                 else (np.nan, 0.0, 0.0) for v, _ in variants]
         ax.errorbar(x + shift, [s[0] for s in stats], ms=6, capsize=2, lw=1.2, ls="none",
                     yerr=np.array([[s[1] for s in stats], [s[2] for s in stats]]), **style)
 
@@ -290,20 +303,65 @@ def fig_datasets(df, out):
             points(ax, ds, f"mean_corr_class_{key}_control", 0.1, marker="D", color=CONTROL_GRAY,
                    label="controle: modelo global")
             ax.axhline(0, color="k", ls=":", lw=1, label="imagem em branco")
-        points(axes[2, col], ds, "final_accuracy", 0, marker="o", color="#2c3e50")
+        if gain:
+            for shift, (key, label, color) in zip((-0.1, 0.1), INVERSIONS):
+                points(axes[2, col], ds, f"gain_corr_class_{key}", shift, marker="o", color=color, label=label)
+            axes[2, col].axhline(0, color="k", ls=":", lw=1)
+        points(axes[-1, col], ds, "final_accuracy", 0, marker="o", color="#2c3e50")
         axes[0, col].set_title(title)
-        axes[2, col].set_xticks(x, [name for _, name in VARIANTS], fontsize=7.5)
-    for row, name in enumerate(("Loss-based:\ncorrelação com a classe", "Naive:\ncorrelação com a classe",
-                                "Acurácia no teste")):
-        axes[row, 0].set_ylabel(name)
-    axes[2, 0].set_ylim(0, 1)
-    for row in (0, 1):
+        axes[-1, col].set_xticks(x, [text for _, text in variants], fontsize=7.5)
+    ylabels = ["Loss-based:\ncorrelação com a classe", "Naive:\ncorrelação com a classe", "Acurácia no teste"]
+    if gain:
+        ylabels.insert(2, "O que o cliente\nacrescenta (ganho)")
+    for row, text in enumerate(ylabels):
+        axes[row, 0].set_ylabel(text)
+    axes[-1, 0].set_ylim(0, 1)
+    for row in range(rows - 1):
         axes[row, 0].legend(fontsize=8)
     for ax in axes.flat:
         ax.grid(axis="y", alpha=0.25)
         ax.spines[["top", "right"]].set_visible(False)
     fig.tight_layout()
-    fig.savefig(out / "conjuntos_inversao.png", dpi=140)
+    fig.savefig(out / f"{name}.png", dpi=140)
+    plt.close(fig)
+
+
+FAVORABLE = (("n8", "analytic", "analítico\n8 fotos"), ("n8", "matching", "casamento\n8 fotos"),
+             ("n64", "analytic", "analítico\n64 fotos"), ("n64_imprint", "imprint", "modelo\nadulterado\n64 fotos"))
+
+
+def fig_favorable(df, out, name):
+    """Uma coluna por conjunto: SSIM do ataque, do controle e da imagem em branco; embaixo, a fração das
+    fotos do cliente recuperadas (SSIM acima do limiar) e a das cópias exatas."""
+    fig, axes = plt.subplots(2, len(DATASETS), figsize=(14, 7), sharex=True, sharey="row")
+    x = np.arange(len(FAVORABLE))
+
+    def points(ax, ds, metric, shift, **style):
+        stats = [_med_iqr(df, f"{ds}_{cond}", metric.format(p)) if metric.format(p) in df else (np.nan, 0.0, 0.0)
+                 for cond, p, _ in FAVORABLE]
+        ax.errorbar(x + shift, [s[0] for s in stats], ms=6, capsize=2, lw=1.2, ls="none",
+                    yerr=np.array([[s[1] for s in stats], [s[2] for s in stats]]), **style)
+
+    for col, (ds, title) in enumerate(DATASETS):
+        top, bottom = axes[:, col]
+        points(top, ds, "{}_ssim", -0.15, marker="o", color="#c0392b", label="ataque")
+        points(top, ds, "{}_ssim_control", 0, marker="D", color=CONTROL_GRAY, label="controle: outro cliente")
+        points(top, ds, "blank_ssim", 0.15, marker="s", color="k", mfc="none", label="imagem em branco")
+        points(bottom, ds, "{}_recovered_frac", -0.15, marker="o", color="#c0392b", label="recuperadas")
+        points(bottom, ds, "{}_exact_frac", 0, marker="*", color="#2c3e50", label="cópias exatas")
+        points(bottom, ds, "{}_recovered_frac_control", 0.15, marker="D", color=CONTROL_GRAY,
+               label="recuperadas no controle")
+        top.set_title(title)
+        bottom.set_xticks(x, [text for _, _, text in FAVORABLE], fontsize=8)
+    axes[0, 0].set(ylabel="SSIM", ylim=(0, 1.02))
+    axes[1, 0].set(ylabel="Fração das fotos do cliente", ylim=(-0.03, 1.05))
+    for row in (0, 1):
+        axes[row, -1].legend(fontsize=8)
+    for ax in axes.flat:
+        ax.grid(axis="y", alpha=0.25)
+        ax.spines[["top", "right"]].set_visible(False)
+    fig.tight_layout()
+    fig.savefig(out / f"{name}.png", dpi=140)
     plt.close(fig)
 
 
@@ -566,7 +624,13 @@ def main(argv=None) -> int:
         elif name == "lora_inversao":
             fig_inversion(df, order, out, name, "Inversão de modelo com adaptadores LoRA de posto r")
         elif name == "conjuntos_inversao":
-            fig_datasets(df, out)
+            fig_datasets(df, out, VARIANTS, name)
+        elif name == "rodadas_inversao":
+            fig_datasets(df, out, ROUNDS, name, gain=True)
+        elif name == "iteracoes_inversao":
+            fig_datasets(df, out, ITERATIONS, name, gain=True)
+        elif name == "gi_conjuntos_favoravel":
+            fig_favorable(df, out, name)
         elif name in ("inversion_regimes", "inversion_signal"):
             boxplot(df, order, "gain_ssim_loss", out / f"{name}_gain_ssim_loss.png",
                     "Ganho de SSIM do loss-based sobre o controle (modelo global)", "SSIM ataque - controle")

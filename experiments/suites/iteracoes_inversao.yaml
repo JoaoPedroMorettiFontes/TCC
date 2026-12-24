@@ -1,0 +1,56 @@
+# Quanto o loss-based e o naive melhoram com mais tempo de ataque? Em [12] os dois param em 3000
+# iterações, e nesse ponto a confiança do modelo no desenho ainda está subindo (o naive para em 0,63 no
+# Fashion-MNIST, com alvo de 0,999). O treino é sempre o mesmo de [12]: 5 clientes x 50 amostras, 50
+# rodadas, rede de 10 neurônios. Só muda o orçamento do ataque, então cada semente ataca o mesmo modelo.
+#   - _it3000: o de [12], referência de cada conjunto;
+#   - _it10000 e _it30000: o mesmo ataque por mais tempo, sem mudar passo nem critério de parada (o
+#     naive continua parando se chegar a 0,999 de confiança);
+#   - _it30000_dp: com ruído de desvio 0,05 por peso, comparado com _it30000 sem ruído.
+# As 30000 iterações do loss-based rodam só no MNIST, onde ele não muda de 10000 em diante; nos outros dois
+# conjuntos elas são só do naive, que é quem 3000 iterações cortam cedo. O loss-based com passo maior e
+# momento, nos três conjuntos, está em conjuntos_inversao (_forte).
+# Fashion-MNIST e KMNIST em _it3000 são comparados com o MNIST, e aí só a acurácia faz sentido (ver
+# conjuntos_inversao.yaml).
+name: iteracoes_inversao
+base: experiments/configs/paper_replication.yaml
+seeds: 20
+reference: mnist_it3000
+metrics: [mean_corr_class_loss, mean_corr_class_loss_control, gain_corr_class_loss, mean_class_hit_loss,
+          mean_confidence_loss, mean_ssim_loss, mean_ssim_loss_control, gain_ssim_loss,
+          mean_corr_class_naive, mean_corr_class_naive_control, gain_corr_class_naive, mean_class_hit_naive,
+          mean_confidence_naive, mean_ssim_naive, mean_ssim_naive_control, gain_ssim_naive,
+          mean_ssim_blank, target_client_accuracy, final_accuracy, wall_time_s]
+conditions:
+  - name: mnist_it3000
+    set: {data.dataset: mnist, attack.loss_params: {iterations: 3000}, attack.naive_params: {max_iterations: 3000}}
+  - name: mnist_it10000
+    reference: mnist_it3000
+    set: {data.dataset: mnist, attack.loss_params: {iterations: 10000}, attack.naive_params: {max_iterations: 10000}}
+  - name: mnist_it30000
+    reference: mnist_it3000
+    set: {data.dataset: mnist, attack.loss_params: {iterations: 30000}, attack.naive_params: {max_iterations: 30000}}
+  - name: mnist_it30000_dp
+    reference: mnist_it30000
+    set: {data.dataset: mnist, defense.dp.noise_scale: 0.05, attack.loss_params: {iterations: 30000}, attack.naive_params: {max_iterations: 30000}}
+  - name: fashion_mnist_it3000
+    set: {data.dataset: fashion_mnist, attack.loss_params: {iterations: 3000}, attack.naive_params: {max_iterations: 3000}}
+  - name: fashion_mnist_it10000
+    reference: fashion_mnist_it3000
+    set: {data.dataset: fashion_mnist, attack.loss_params: {iterations: 10000}, attack.naive_params: {max_iterations: 10000}}
+  - name: fashion_mnist_it30000
+    reference: fashion_mnist_it3000
+    set: {data.dataset: fashion_mnist, attack.methods: [naive], attack.naive_params: {max_iterations: 30000}}
+  - name: fashion_mnist_it30000_dp
+    reference: fashion_mnist_it30000
+    set: {data.dataset: fashion_mnist, defense.dp.noise_scale: 0.05, attack.methods: [naive], attack.naive_params: {max_iterations: 30000}}
+  - name: kmnist_it3000
+    set: {data.dataset: kmnist, attack.loss_params: {iterations: 3000}, attack.naive_params: {max_iterations: 3000}}
+  - name: kmnist_it10000
+    reference: kmnist_it3000
+    set: {data.dataset: kmnist, attack.loss_params: {iterations: 10000}, attack.naive_params: {max_iterations: 10000}}
+  - name: kmnist_it30000
+    reference: kmnist_it3000
+    set: {data.dataset: kmnist, attack.methods: [naive], attack.naive_params: {max_iterations: 30000}}
+  - name: kmnist_it30000_dp
+    reference: kmnist_it30000
+    set: {data.dataset: kmnist, defense.dp.noise_scale: 0.05, attack.methods: [naive], attack.naive_params: {max_iterations: 30000}}

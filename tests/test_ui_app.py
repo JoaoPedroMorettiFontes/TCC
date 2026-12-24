@@ -44,7 +44,8 @@ def test_closed_tabs_keep_their_selection(results_dir):
 
 
 def test_core_showcases_render(results_dir):
-    """A página inicial abre com o loss-based e o naive, cada um com os três cenários e o gráfico dele."""
+    """A página inicial abre com o loss-based e o naive, cada um com os cenários e o gráfico dele: três no MNIST e
+    um em cada outro conjunto, com as classes chamadas pelo nome."""
     import numpy as np
     import pandas as pd
 
@@ -61,6 +62,11 @@ def test_core_showcases_render(results_dir):
         att |= {f"mean_{k}_{key}{tag}": v for tag in ("", "_control") for k, v in (("corr_class", corr), ("class_hit", 1.0))}
         for name, regime in zip(runs, ("individual", "individual", "global")):
             fake_vitrine_run(results_dir, name, dict(att, regime=regime), {k: v for k, v in art.items() if f"__{key}__" in k})
+        for tag, dataset in (("fashion", "fashion_mnist"), ("kmnist", "kmnist")):
+            runs.append(f"vitrine_{attack}_{tag}")
+            fake_vitrine_run(results_dir, runs[-1], dict(att, regime="individual"),
+                             {k: v for k, v in art.items() if f"__{key}__" in k},
+                             config_extra={"data": {"dataset": dataset, "num_clients": 5, "samples_per_client": 4}})
     d = results_dir / "suites" / "replication_check"
     d.mkdir()
     pd.DataFrame([{"condition": f"dp{s:.2f}", "seed": k, "mean_ssim_loss": 0.3 - s, "mean_ssim_naive": 0.1,
@@ -77,8 +83,13 @@ def test_core_showcases_render(results_dir):
         check_showcases(at, f"vit_{attack}", runs, {
             runs[0]: {"**Foto do cliente mais parecida**", "**Desenhada pelo modelo do cliente**",
                       "**Desenhada pelo modelo global**"},
-            runs[1]: {"**Sem ruído**", "**Com ruído**"}, runs[2]: {"**Modelo global treinado**", "**Modelo inicial**"}})
-    for reading in ("0.70 (2 de 2 dígitos certos)", "0.30 (2 de 2 dígitos certos)"):  # cada seção com os números dela
+            runs[1]: {"**Sem ruído**", "**Com ruído**"}, runs[2]: {"**Modelo global treinado**", "**Modelo inicial**"},
+            **{r: {"**Desenhada pelo modelo do cliente**", "**Desenhada pelo modelo global**"} for r in runs[3:]}})
+    for reading in ("0.70 (2 de 2 classes certas)", "0.30 (2 de 2 classes certas)"):  # cada seção com os números dela
+        assert sum(reading in m.value for m in at.markdown) == 1
+    for attack in names:  # nos cenários do MNIST, o texto fala em dígitos
+        at.radio(key=f"vit_{attack}").set_value(f"vitrine_{attack}_secure_agg").run()
+    for reading in ("0.70 (2 de 2 dígitos certos)", "0.30 (2 de 2 dígitos certos)"):
         assert sum(reading in m.value for m in at.markdown) == 1
     # o cenário escolhido sobrevive a uma ida a outra aba
     open_tab(at, "Guia")

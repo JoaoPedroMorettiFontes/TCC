@@ -129,21 +129,23 @@ def test_showcases_render(results_dir):
     fake_vitrine_run(results_dir, "vitrine_gi_dp", dict(base_att, analytic_recovered_frac=0.0), gi)
     imp = dict(gi, **{"gi__imprint__cands": truth, "gi__imprint__best_truth": truth,
                       "gi__imprint__cand_ssim": np.array([1.0, 1.0, 1.0, 0.5])})
-    fake_vitrine_run(results_dir, "vitrine_gi_imprint",
-                      dict(base_att, imprint_recovered_frac=1.0, imprint_ssim=0.9, model_manipulated="imprint",
-                           imprint_bins=16), imp)
-    fake_vitrine_run(results_dir, "vitrine_gi_imprint_passivo", dict(base_att, analytic_recovered_frac=0.25), gi)
+    imprint = ["vitrine_gi_imprint", "vitrine_gi_imprint_fashion", "vitrine_gi_imprint_kmnist"]
+    for name in imprint:
+        fake_vitrine_run(results_dir, name,
+                         dict(base_att, imprint_recovered_frac=1.0, imprint_ssim=0.9, model_manipulated="imprint",
+                              imprint_bins=16), imp)
+        fake_vitrine_run(results_dir, f"{name}_passivo", dict(base_att, analytic_recovered_frac=0.25), gi)
     fake_vitrine_run(results_dir, "vitrine_mia", dict(base_att, mia_auc=0.7, mia_auc_control=0.5, mia_advantage=0.4),
                       dict(gi, **{"mia__member_scores": rng.random(4) + 0.5, "mia__nonmember_scores": rng.random(4),
                                   "mia_control__member_scores": rng.random(4),
                                   "mia_control__nonmember_scores": rng.random(4)}))
     at = open_app(120)
     assert not at.exception, at.exception
-    names = ["vitrine_gi_individual", "vitrine_gi_secure_agg", "vitrine_gi_dp", "vitrine_mia", "vitrine_gi_imprint"]
+    names = ["vitrine_gi_individual", "vitrine_gi_secure_agg", "vitrine_gi_dp", "vitrine_mia", *imprint]
     check_showcases(at, "vit_ext", names, {
         "vitrine_gi_individual": {"**Foto original do cliente**", "**Refeita pelo servidor**"},
-        "vitrine_gi_imprint": {"**Foto original do cliente**", "**Refeita pelo servidor desonesto**",
-                               "**Refeita por um servidor honesto**"}})
+        **{name: {"**Foto original do cliente**", "**Refeita pelo servidor desonesto**",
+                  "**Refeita por um servidor honesto**"} for name in imprint}})
     # o botão do cenário seleciona a execução e muda para a aba Resultados
     at.radio(key="vit_ext").set_value("vitrine_gi_individual").run()
     at.button(key="vit::vitrine_gi_individual").click().run()

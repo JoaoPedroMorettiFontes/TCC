@@ -14,6 +14,9 @@ LABELS = {"loss": "loss-based", "naive": "naive"}
 # execuções da vitrine de cada ataque: sem defesa, com ruído gaussiano, com agregação segura
 SHOWCASE_RUNS = {"loss": ("vitrine_loss_based", "vitrine_loss_based_dp", "vitrine_loss_based_secure_agg"),
                  "naive": ("vitrine_naive", "vitrine_naive_dp", "vitrine_naive_secure_agg")}
+# o cenário sem defesa em outros conjuntos de dados: {conjunto: execução}
+DATASET_RUNS = {"loss": {"fashion_mnist": "vitrine_loss_based_fashion", "kmnist": "vitrine_loss_based_kmnist"},
+                "naive": {"fashion_mnist": "vitrine_naive_fashion", "kmnist": "vitrine_naive_kmnist"}}
 # imagens gravadas em attack_artifacts.npz: a do ataque, a do controle e a foto real mais parecida
 KINDS = {"recon": "recon", "control": "control__recon", "real": "match"}
 
@@ -26,6 +29,15 @@ def keys_of(att: dict) -> list[str]:
 
 def classes_of(att: dict) -> list[int]:
     return sorted(int(c) for c in att.get("per_class") or {})
+
+
+def class_labels(config: dict, classes: list, noun: str = "classe") -> list[str]:
+    """Nome de cada classe, quando o conjunto de dados os informa (chave classes do registro); senão, "classe 3"."""
+    from experiments import catalog
+
+    comp = catalog.find("dataset", (config.get("data") or {}).get("dataset", "mnist"))
+    names = (comp.extra.get("classes") if comp is not None else None) or ()
+    return [names[c] if c < len(names) else f"{noun} {c}" for c in classes]
 
 
 def stack_images(artifacts: dict, classes: list, key: str, kind: str = "recon") -> np.ndarray | None:

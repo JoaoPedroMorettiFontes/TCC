@@ -63,6 +63,16 @@ SHOWCASES = [
      "rows": [("imprint", "Refeita pelo servidor desonesto", "com o modelo adulterado"),
               ("passive", "Refeita por um servidor honesto", "mesmo cenário, modelo sem adulteração")]},
 ]
+# o servidor desonesto em outros conjuntos de dados (cada um com a sua referência _passivo)
+SHOWCASES += [
+    {**SHOWCASES[-1], "name": f"vitrine_gi_imprint_{tag}", "short": f"Servidor desonesto, {label}",
+     "title": f"O servidor desonesto também refaz {photos}",
+     "story": f"O mesmo cenário do servidor desonesto, com as fotos do **{label}** ({photos}): 20 clientes com 64 "
+              "fotos cada, e um modelo **adulterado** para separar as fotos uma a uma pelo brilho. Ao contrário da "
+              "inversão de modelo, o que aparece são fotos deste cliente, e não um desenho da classe. A última linha "
+              "mostra o que um servidor honesto consegue no mesmo cenário."}
+    for tag, label, photos in (("fashion", "Fashion-MNIST", "peças de roupa"),
+                               ("kmnist", "KMNIST", "caracteres japoneses"))]
 
 
 def render_showcase(spec: dict, runs: dict[str, dict]) -> str:
@@ -102,7 +112,7 @@ def _showcase_photos(spec: dict, run: dict, runs: dict[str, dict]) -> str:
     who = "o servidor desonesto" if key.startswith("imprint") else "o servidor"
     result = f"**Resultado:** {who} refez **{round(rec * n_i)} de {n_i}** fotos do cliente" + result + "."
     if n_i > 8:
-        result += f" Abaixo, 8 das {n_i} fotos, escolhidas da melhor para a pior reconstrução."
+        result += f" Acima, 8 das {n_i} fotos, escolhidas da melhor para a pior reconstrução."
     w.photo_grid(rows)
     st.caption("Embaixo de cada foto refeita: semelhança com a foto original da mesma coluna (SSIM, de 0 a 1; "
                "a partir de 0.5 a foto foi recuperada, a partir de 0.9 é praticamente igual).")
@@ -248,7 +258,7 @@ def render_results(run: dict) -> None:
         m[4].metric("Casamento: recuperadas", f"{100 * att.get('matching_recovered_frac', 0):.0f}%")
     if "blank_ssim" in att:
         st.caption(f"Referência: uma imagem toda preta tem SSIM {att['blank_ssim']:.3f} contra as amostras "
-                   "do alvo (o fundo do MNIST é preto). Reconstrução abaixo disso não mostra nada.")
+                   "do alvo (o fundo das imagens é preto). Reconstrução abaixo disso não mostra nada.")
     if "mia_auc" in att:
         p = st.columns(5)
         p[0].metric("Pertencimento: AUC", f"{att['mia_auc']:.3f}",

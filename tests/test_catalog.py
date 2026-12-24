@@ -455,3 +455,16 @@ def test_bad_models_and_datasets_are_refused(temp_components):
     base = svc.load_preset("controlled_baseline")
     errors, _ = svc.validate_config({**base, "model": {"name": "t_bn"}})
     assert any("treináveis" in e for e in errors)
+
+
+def test_class_names_come_from_the_dataset_registry(temp_components):
+    """Um conjunto pode dar nome às classes; sem nomes (ou com menos que o necessário), vale o número."""
+    from attacks.model_inversion.analysis import class_labels
+
+    assert all(len(c.extra["classes"]) == 10 for c in catalog.datasets().values() if c.extra.get("classes"))
+    assert class_labels({"data": {"dataset": "fashion_mnist"}}, [0, 3, 9]) == ["camiseta", "vestido", "bota"]
+    assert class_labels({"data": {"dataset": "mnist"}}, [3], "dígito") == ["dígito 3"]
+    assert class_labels({}, [3]) == ["classe 3"]
+    catalog.register_dataset("t_nomes", label="Nomes", description="x", classes=("faixa",))(lambda c, ctx: None)
+    temp_components.append(("dataset", "t_nomes"))
+    assert class_labels({"data": {"dataset": "t_nomes"}}, [0, 1]) == ["faixa", "classe 1"]
